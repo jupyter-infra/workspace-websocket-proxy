@@ -117,7 +117,11 @@ var _ = Describe("WebSocket Proxy", func() {
 
 			By("closing the connection")
 			ws.Close()
-			time.Sleep(500 * time.Millisecond)
+			// A port-forward propagates the close with some delay; the proxy's own
+			// count says when the session is gone.
+			Eventually(func() int {
+				return activeConnections("http://127.0.0.1:18083/health")
+			}, 10*time.Second, 200*time.Millisecond).Should(Equal(0))
 			closed := readActivity(activityURL)
 			Expect(closed.Before(during)).To(BeFalse())
 
@@ -157,4 +161,18 @@ func readActivity(activityURL string) time.Time {
 	ts, err := time.Parse(time.RFC3339, body.LastActiveTimestamp)
 	Expect(err).NotTo(HaveOccurred(), "lastActiveTimestamp %q is not RFC3339", body.LastActiveTimestamp)
 	return ts
+}
+
+// activeConnections returns the proxy's open-session count from /health.
+func activeConnections(healthURL string) int {
+	GinkgoHelper()
+	resp, err := http.Get(healthURL)
+	Expect(err).NotTo(HaveOccurred())
+	defer resp.Body.Close()
+
+	var body struct {
+		ActiveConnections int `json:"activeConnections"`
+	}
+	Expect(json.NewDecoder(resp.Body).Decode(&body)).To(Succeed())
+	return body.ActiveConnections
 }
