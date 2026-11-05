@@ -9,6 +9,7 @@ Distributed under the terms of the MIT license
 package e2e
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -93,6 +94,37 @@ var _ = Describe("WebSocket Proxy", func() {
 			Expect(err).NotTo(HaveOccurred(), fmt.Sprintf("health check failed: %s", output))
 		})
 
+		It("should report activity while a connection is open and freeze it afterwards", func() {
+			portForwardCmd := exec.Command("kubectl", "port-forward", "pod/ws-proxy-e2e", "18083:8080")
+			err := portForwardCmd.Start()
+			Expect(err).NotTo(HaveOccurred())
+			defer portForwardCmd.Process.Kill()
+
+			time.Sleep(2 * time.Second)
+
+			activityURL := "http://127.0.0.1:18083/activity"
+			before := readActivity(activityURL)
+
+			By("opening a connection")
+			u := url.URL{Scheme: "ws", Host: "127.0.0.1:18083", Path: "/"}
+			ws, _, err := websocket.DefaultDialer.Dial(u.String(), nil)
+			Expect(err).NotTo(HaveOccurred())
+
+			// The timestamp has second resolution, so wait past one tick.
+			time.Sleep(1100 * time.Millisecond)
+			during := readActivity(activityURL)
+			Expect(during.After(before)).To(BeTrue(), "an open connection should report the current time")
+
+			By("closing the connection")
+			ws.Close()
+			time.Sleep(500 * time.Millisecond)
+			closed := readActivity(activityURL)
+			Expect(closed.Before(during)).To(BeFalse())
+
+			time.Sleep(1100 * time.Millisecond)
+			Expect(readActivity(activityURL)).To(Equal(closed), "the time should stop at the close")
+		})
+
 		It("should report the target reachable on /health/target", func() {
 			portForwardCmd := exec.Command("kubectl", "port-forward", "pod/ws-proxy-e2e", "18082:8080")
 			err := portForwardCmd.Start()
@@ -109,3 +141,20 @@ var _ = Describe("WebSocket Proxy", func() {
 		})
 	})
 })
+
+// readActivity returns the lastActiveTimestamp the proxy reports at activityURL.
+func readActivity(activityURL string) time.Time {
+	GinkgoHelper()
+	resp, err := http.Get(activityURL)
+	Expect(err).NotTo(HaveOccurred())
+	defer resp.Body.Close()
+	Expect(resp.StatusCode).To(Equal(http.StatusOK))
+
+	var body struct {
+		LastActiveTimestamp string `json:"lastActiveTimestamp"`
+	}
+	Expect(json.NewDecoder(resp.Body).Decode(&body)).To(Succeed())
+	ts, err := time.Parse(time.RFC3339, body.LastActiveTimestamp)
+	Expect(err).NotTo(HaveOccurred(), "lastActiveTimestamp %q is not RFC3339", body.LastActiveTimestamp)
+	return ts
+}
