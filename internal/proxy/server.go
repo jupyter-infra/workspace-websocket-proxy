@@ -24,6 +24,7 @@ import (
 const (
 	healthPath                = "/health"
 	targetHealthPath          = "/health/target"
+	activityPath              = "/activity"
 	metricsPath               = "/metrics"
 	targetHealthDialTimeout   = 2 * time.Second
 	targetBannerReadLimit     = 255
@@ -35,6 +36,7 @@ type Server struct {
 	config         *Config
 	metrics        *Metrics
 	sessionManager *SessionManager
+	activity       *activityTracker
 	revalidator    Revalidator
 	logger         logr.Logger
 	httpServer     *http.Server
@@ -55,6 +57,7 @@ func NewServer(config *Config, logger logr.Logger) *Server {
 		config:         config,
 		metrics:        NewMetrics(),
 		sessionManager: NewSessionManager(config.MaxConnections),
+		activity:       newActivityTracker(time.Now()),
 		revalidator:    &NoOpRevalidator{},
 		logger:         logger.WithName("server"),
 		targetHealth:   &targetHealth{},
@@ -64,6 +67,7 @@ func NewServer(config *Config, logger logr.Logger) *Server {
 	mux := http.NewServeMux()
 	mux.HandleFunc(healthPath, s.handleHealth)
 	mux.HandleFunc(targetHealthPath, s.handleTargetHealth)
+	mux.HandleFunc(activityPath, s.handleActivity)
 	mux.Handle(metricsPath, promhttp.HandlerFor(s.metrics.Registry, promhttp.HandlerOpts{}))
 	mux.HandleFunc("/", s.handleWebSocket)
 
@@ -124,6 +128,15 @@ func (s *Server) handleTargetHealth(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprintf(w, `{"status":"unreachable","target":%q,"checkedAt":%q,"error":%q}`,
 			target, result.at.UTC().Format(time.RFC3339), result.err)
 	}
+}
+
+// handleActivity reports when a client was last connected, which the operator's
+// idle probe reads: now while a session is open, otherwise when the last one
+// closed, and the proxy's start time before any session.
+func (s *Server) handleActivity(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_, _ = fmt.Fprintf(w, `{"lastActiveTimestamp":%q}`, s.activity.lastActive().UTC().Format(time.RFC3339))
 }
 
 // probeTarget dials addr and, when bannerPrefix is set, checks the greeting.
@@ -191,6 +204,8 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	s.metrics.ConnectionsTotal.Inc()
 	s.metrics.ActiveConnections.Inc()
 	defer s.metrics.ActiveConnections.Dec()
+	s.activity.begin()
+	defer s.activity.end()
 
 	logger.Info("WebSocket connection established")
 

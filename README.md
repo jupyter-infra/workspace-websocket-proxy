@@ -129,6 +129,7 @@ Notes that matter when deploying:
 |------|---------|
 | `/health` | The proxy process only. Safe for a pod readiness probe. |
 | `/health/target` | Target reachability, for alerting rather than readiness, because pod readiness gates every port on the pod. |
+| `/activity` | `{"lastActiveTimestamp": <RFC 3339>}`: now while a session is open, otherwise when the last one closed, the proxy's start time before any. The operator's idle probe reads it (`responseBodyPath` `lastActiveTimestamp`, format `RFC3339`, both its defaults). |
 | `/metrics` | Prometheus metrics, including `ws_proxy_target_reachable`. |
 
 A background prober checks the target every `TARGET_HEALTH_INTERVAL` and publishes
