@@ -103,6 +103,11 @@ var _ = Describe("WebSocket Proxy", func() {
 			time.Sleep(2 * time.Second)
 
 			activityURL := "http://127.0.0.1:18083/activity"
+			// Sessions the earlier specs closed through a killed port-forward can
+			// still be draining; start from zero so their closes cannot move the time.
+			Eventually(func() int {
+				return activeConnections("http://127.0.0.1:18083/health")
+			}, 10*time.Second, 200*time.Millisecond).Should(Equal(0))
 			before := readActivity(activityURL)
 
 			By("opening a connection")
