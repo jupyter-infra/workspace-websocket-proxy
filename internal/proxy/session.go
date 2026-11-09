@@ -61,6 +61,7 @@ type Session struct {
 	metrics     *Metrics
 	logger      logr.Logger
 	revalidator Revalidator
+	activity    *activityTracker
 	cancel      context.CancelFunc
 }
 
@@ -71,6 +72,7 @@ func NewSession(
 	metrics *Metrics,
 	logger logr.Logger,
 	revalidator Revalidator,
+	activity *activityTracker,
 ) *Session {
 	return &Session{
 		ws:          ws,
@@ -78,6 +80,7 @@ func NewSession(
 		metrics:     metrics,
 		logger:      logger,
 		revalidator: revalidator,
+		activity:    activity,
 	}
 }
 
@@ -108,6 +111,11 @@ func (s *Session) Run(ctx context.Context) error {
 		return err
 	}
 	defer tcp.Close()
+
+	// Activity starts once the tunnel to the target is open; a failed dial is not
+	// a client at work.
+	s.activity.begin()
+	defer s.activity.end()
 
 	s.logger.Info("Session established", "target", s.config.TargetAddr())
 	bridge := NewBridge(s.ws, tcp, s.metrics, s.logger)

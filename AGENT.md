@@ -117,12 +117,13 @@ protocol code. The e2e fixture sets it empty because its target is a socat echo.
 
 `/activity` is the idle signal for a workspace that has no Jupyter server to ask:
 now while a session is open, otherwise when the last session closed, and the
-proxy's start time before any, so a restarted sidecar neither stops the workspace
-at the next check nor extends the clock past its own restart. Only established
-sessions count; a request that fails the WebSocket upgrade is not activity. The
-signal is connection presence, not bytes: the sidecar only sees ciphertext and the
-editor sends heartbeats while a window is open. jupyter-infra/jupyter-k8s#509 holds
-the definition and its known gaps.
+proxy's start time before any session. A zero time there would stop the workspace
+at the next idle check, and reporting now until the first session would keep a
+restarted sidecar's workspace alive for good. A session counts once its tunnel to
+the SSH server is open; a request that fails the WebSocket upgrade or whose dial to
+the target fails is not activity. The signal is connection presence, not bytes: the
+sidecar only sees ciphertext and the editor sends heartbeats while a window is
+open. jupyter-infra/jupyter-k8s#509 holds the definition and its known gaps.
 
 ### Artifacts
 

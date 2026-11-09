@@ -57,7 +57,7 @@ func NewServer(config *Config, logger logr.Logger) *Server {
 		config:         config,
 		metrics:        NewMetrics(),
 		sessionManager: NewSessionManager(config.MaxConnections),
-		activity:       newActivityTracker(time.Now()),
+		activity:       newActivityTracker(time.Now),
 		revalidator:    &NoOpRevalidator{},
 		logger:         logger.WithName("server"),
 		targetHealth:   &targetHealth{},
@@ -130,9 +130,7 @@ func (s *Server) handleTargetHealth(w http.ResponseWriter, _ *http.Request) {
 	}
 }
 
-// handleActivity reports when a client was last connected, which the operator's
-// idle probe reads: now while a session is open, otherwise when the last one
-// closed, and the proxy's start time before any session.
+// handleActivity reports when a client was last connected, for the operator's idle probe.
 func (s *Server) handleActivity(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
@@ -204,12 +202,10 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	s.metrics.ConnectionsTotal.Inc()
 	s.metrics.ActiveConnections.Inc()
 	defer s.metrics.ActiveConnections.Dec()
-	s.activity.begin()
-	defer s.activity.end()
 
 	logger.Info("WebSocket connection established")
 
-	session := NewSession(ws, s.config, s.metrics, logger, s.revalidator)
+	session := NewSession(ws, s.config, s.metrics, logger, s.revalidator, s.activity)
 	if err := session.Run(r.Context()); err != nil {
 		if err != context.Canceled {
 			logger.V(1).Info("Session ended with error", "error", err)
