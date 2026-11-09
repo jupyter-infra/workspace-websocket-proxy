@@ -113,7 +113,7 @@ var _ = Describe("WebSocket Proxy", func() {
 			// The timestamp has second resolution, so wait past one tick.
 			time.Sleep(1100 * time.Millisecond)
 			during := readActivity(activityURL)
-			Expect(during.After(before)).To(BeTrue(), "an open connection should report the current time")
+			Expect(during).To(BeTemporally(">", before), "an open connection should report the current time")
 
 			By("closing the connection")
 			ws.Close()
@@ -123,10 +123,10 @@ var _ = Describe("WebSocket Proxy", func() {
 				return activeConnections("http://127.0.0.1:18083/health")
 			}, 10*time.Second, 200*time.Millisecond).Should(Equal(0))
 			closed := readActivity(activityURL)
-			Expect(closed.Before(during)).To(BeFalse())
+			Expect(closed).To(BeTemporally(">=", during))
 
 			time.Sleep(1100 * time.Millisecond)
-			Expect(readActivity(activityURL)).To(Equal(closed), "the time should stop at the close")
+			Expect(readActivity(activityURL)).To(BeTemporally("==", closed), "the time should stop at the close")
 		})
 
 		It("should report the target reachable on /health/target", func() {
