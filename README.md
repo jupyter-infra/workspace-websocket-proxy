@@ -11,7 +11,8 @@ workspace pod through the cluster's existing HTTPS ingress.
 - **No new ingress** — one WebSocket over the port the cluster already exposes, so
   there is nothing extra to open or route.
 - **Authenticated at the edge** — the ingress validates a short-lived JWT during the
-  WebSocket handshake, before any byte reaches the tunnel.
+  WebSocket handshake, before any byte reaches the tunnel, and the sidecar asks the
+  same auth middleware again before relaying when `AUTH_URL` is set.
 - **Vendor neutral** — no cloud-specific dependencies and no dependency on the
   operator.
 - **IDE agnostic** — any client that can run a `ProxyCommand` works.
@@ -96,6 +97,11 @@ The binary is statically linked, so it runs on any Linux base image.
 | `READ_LIMIT` | `65536` | Maximum inbound message size |
 | `TARGET_HEALTH_BANNER_PREFIX` | `SSH-2.0-` | Greeting the target health probe expects. Empty disables the check. |
 | `TARGET_HEALTH_INTERVAL` | `30s` | How often the background prober checks the target |
+| `AUTH_URL` | unset | The auth middleware's `/bearer-auth` address. Set, every connection's token is checked there before any byte is relayed: a 401 or 403 from the middleware is passed to the client, any other failure answers 503. Unset, the ingress is the only check. |
+| `AUTH_FORWARDED_HOST` | | The ingress host the token was issued for. Required with `AUTH_URL`. |
+| `WORKSPACE_NAMESPACE` / `WORKSPACE_NAME` | | This workspace, from the pod's downward API (`metadata.namespace` and the `workspace.jupyter.org/workspace-name` label). They form the path the token must match, `/workspaces/<namespace>/<name>/ssh-ws`. |
+| `AUTH_FORWARDED_URI` | derived | That path, for a deployment whose route differs from the aws-oidc chart's |
+| `AUTH_TIMEOUT` | `5s` | Bound on one token check |
 
 `remote-access-server`, from the environment, with `--port`, `--host-key` and
 `--login-shell` overriding:

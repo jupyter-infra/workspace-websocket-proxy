@@ -36,9 +36,10 @@ this is the single most important thing to understand before changing anything h
 - **`internal/proxy`** — the sidecar. Accepts WebSocket connections on `:8080` and
   copies raw bytes to `127.0.0.1:2222`, enforcing max duration, ping/pong, a
   concurrency cap and a read limit. Protocol-dumb by design: it does not know the
-  stream is SSH and performs no authentication, because the ingress validates the
-  JWT before any byte reaches it. `revalidator.go` is scaffolding for future
-  mid-session re-validation and is currently a no-op.
+  stream is SSH. The ingress validates the JWT before any byte reaches it, and with
+  `AUTH_URL` set the sidecar asks the same auth middleware again before relaying
+  (`auth.go`). `revalidator.go` is scaffolding for future mid-session
+  re-validation and is currently a no-op.
 - **`internal/sshserver`** — a process inside the workspace container. Terminates
   SSH and services each channel by spawning a shell, running an exec command, or
   serving SFTP.
@@ -93,6 +94,18 @@ only the first: the listener binds correctly and then the client rejects every
 forwarded connection, which presents as a forward that accepts and instantly resets.
 `loopbackForwardHandler` keeps the two apart and keys its table on the requested
 address, because that is what a cancel names.
+
+### Token check
+
+The ingress is the first gate, and the sidecar's own port is reachable from any pod
+where network policy is not enforced, which on EKS is the default. With `AUTH_URL`
+set, `handleWebSocket` sends the auth middleware's `/bearer-auth` the request's
+token with this workspace's path as `X-Forwarded-Uri` before the upgrade, and
+refuses on anything but 200, with 503 when the middleware did not answer. The path
+and host come from configuration, never from the request: a token is bound to one
+workspace's path, and a client able to name the path could present a token for a
+workspace of its own. Unset, the sidecar relays as before, which is what keeps
+existing deployments unchanged until the chart turns the check on.
 
 ### Health endpoints
 

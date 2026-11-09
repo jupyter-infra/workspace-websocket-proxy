@@ -6,9 +6,12 @@ Distributed under the terms of the MIT license
 package proxy
 
 import (
+	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -19,6 +22,11 @@ const defaultTargetHealthBannerPrefix = "SSH-2.0-"
 // defaultTargetHealthInterval is frequent enough for alerting to be timely and
 // infrequent enough that the connections are negligible to the target.
 const defaultTargetHealthInterval = 30 * time.Second
+
+// defaultAuthTimeout is ample for a request inside the cluster and short enough
+// that a middleware outage fails the connection inside the client's handshake
+// timeout.
+const defaultAuthTimeout = 5 * time.Second
 
 // Config holds all configuration for the WebSocket proxy.
 type Config struct {
@@ -59,6 +67,20 @@ type Config struct {
 
 	// TargetHealthInterval is how often the background prober checks the target.
 	TargetHealthInterval time.Duration
+
+	// AuthURL is the auth middleware's bearer-auth address. Set, every
+	// connection's token is checked there before any byte is relayed; empty
+	// leaves connections unchecked.
+	AuthURL string
+
+	// AuthForwardedHost is the ingress host the token was issued for.
+	AuthForwardedHost string
+
+	// AuthForwardedURI is this workspace's WebSocket path, which the token must match.
+	AuthForwardedURI string
+
+	// AuthTimeout bounds one token check.
+	AuthTimeout time.Duration
 }
 
 // LoadConfig reads configuration from environment variables with sensible defaults.
@@ -80,6 +102,11 @@ func LoadConfig() (*Config, error) {
 			"TARGET_HEALTH_BANNER_PREFIX", defaultTargetHealthBannerPrefix),
 		TargetHealthInterval: getDurationEnv(
 			"TARGET_HEALTH_INTERVAL", defaultTargetHealthInterval),
+
+		AuthURL:           getEnv("AUTH_URL", ""),
+		AuthForwardedHost: getEnv("AUTH_FORWARDED_HOST", ""),
+		AuthForwardedURI:  getEnv("AUTH_FORWARDED_URI", workspaceWebSocketPath()),
+		AuthTimeout:       getDurationEnv("AUTH_TIMEOUT", defaultAuthTimeout),
 	}
 
 	if config.TargetPort < 1 || config.TargetPort > 65535 {
@@ -104,7 +131,44 @@ func LoadConfig() (*Config, error) {
 		)
 	}
 
+	if err := config.validateAuth(); err != nil {
+		return nil, err
+	}
+
 	return config, nil
+}
+
+// validateAuth checks the token check's settings once an address is given.
+func (c *Config) validateAuth() error {
+	if c.AuthURL == "" {
+		return nil
+	}
+	u, err := url.Parse(c.AuthURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("AUTH_URL must be an http or https URL, got: %q", c.AuthURL)
+	}
+	if c.AuthForwardedHost == "" {
+		return errors.New("AUTH_FORWARDED_HOST is required when AUTH_URL is set")
+	}
+	if !strings.HasPrefix(c.AuthForwardedURI, "/") {
+		return fmt.Errorf("AUTH_FORWARDED_URI, or WORKSPACE_NAMESPACE and WORKSPACE_NAME, must give this "+
+			"workspace's path when AUTH_URL is set, got: %q", c.AuthForwardedURI)
+	}
+	if c.AuthTimeout <= 0 {
+		return fmt.Errorf("AUTH_TIMEOUT must be positive, got: %s", c.AuthTimeout)
+	}
+	return nil
+}
+
+// workspaceWebSocketPath is this workspace's route as the aws-oidc chart defines
+// it, from the namespace and workspace name the pod's downward API provides.
+// Empty when either is unset.
+func workspaceWebSocketPath() string {
+	namespace, name := os.Getenv("WORKSPACE_NAMESPACE"), os.Getenv("WORKSPACE_NAME")
+	if namespace == "" || name == "" {
+		return ""
+	}
+	return fmt.Sprintf("/workspaces/%s/%s/ssh-ws", namespace, name)
 }
 
 // TargetAddr returns the full target address in host:port format.

@@ -37,6 +37,7 @@ type Server struct {
 	metrics        *Metrics
 	sessionManager *SessionManager
 	activity       *activityTracker
+	auth           *authCheck
 	revalidator    Revalidator
 	logger         logr.Logger
 	httpServer     *http.Server
@@ -58,6 +59,7 @@ func NewServer(config *Config, logger logr.Logger) *Server {
 		metrics:        NewMetrics(),
 		sessionManager: NewSessionManager(config.MaxConnections),
 		activity:       newActivityTracker(time.Now),
+		auth:           newAuthCheck(config),
 		revalidator:    &NoOpRevalidator{},
 		logger:         logger.WithName("server"),
 		targetHealth:   &targetHealth{},
@@ -179,6 +181,15 @@ var upgrader = websocket.Upgrader{
 // Precondition: authentication is handled externally by Traefik ForwardAuth
 func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	logger := s.logger.WithValues("remoteAddr", r.RemoteAddr)
+
+	if s.auth != nil {
+		if failure := s.auth.check(r.Context(), r); failure != nil {
+			logger.Info("Connection refused by the token check", "status", failure.status, "reason", failure.reason)
+			s.metrics.ConnectionErrors.WithLabelValues(failure.reason).Inc()
+			http.Error(w, failure.message, failure.status)
+			return
+		}
+	}
 
 	if !s.sessionManager.Acquire() {
 		logger.Info("Connection rejected: at capacity",

@@ -6,6 +6,7 @@ Distributed under the terms of the MIT license
 package proxy
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -40,6 +41,86 @@ func TestConfigDefaults(t *testing.T) {
 	if config.TargetHealthInterval != defaultTargetHealthInterval {
 		t.Errorf("expected %s, got %s", defaultTargetHealthInterval, config.TargetHealthInterval)
 	}
+}
+
+func TestConfigLeavesTheTokenCheckOffByDefault(t *testing.T) {
+	config, err := LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.AuthURL != "" || config.AuthForwardedURI != "" {
+		t.Errorf("AuthURL/AuthForwardedURI = %q/%q, want both empty", config.AuthURL, config.AuthForwardedURI)
+	}
+}
+
+func TestConfigBuildsTheWorkspacePathForTheTokenCheck(t *testing.T) {
+	t.Setenv("AUTH_URL", "http://authmiddleware.jupyter-k8s:8080/bearer-auth")
+	t.Setenv("AUTH_FORWARDED_HOST", "hub.example.test")
+	t.Setenv("WORKSPACE_NAMESPACE", "team-a")
+	t.Setenv("WORKSPACE_NAME", "ws1")
+
+	config, err := LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.AuthForwardedURI != "/workspaces/team-a/ws1/ssh-ws" {
+		t.Errorf("AuthForwardedURI = %q", config.AuthForwardedURI)
+	}
+	if config.AuthTimeout != defaultAuthTimeout {
+		t.Errorf("AuthTimeout = %s, want %s", config.AuthTimeout, defaultAuthTimeout)
+	}
+
+	t.Setenv("AUTH_FORWARDED_URI", "/remote/team-a/ws1")
+	config, err = LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.AuthForwardedURI != "/remote/team-a/ws1" {
+		t.Errorf("AuthForwardedURI = %q, want the explicit value to win", config.AuthForwardedURI)
+	}
+}
+
+func TestConfigRejectsAnIncompleteTokenCheck(t *testing.T) {
+	tests := []struct {
+		name    string
+		env     map[string]string
+		wantErr string
+	}{
+		{name: "no host", env: map[string]string{"AUTH_FORWARDED_URI": "/workspaces/a/b/ssh-ws"}, wantErr: "AUTH_FORWARDED_HOST"},
+		{name: "no path", env: map[string]string{"AUTH_FORWARDED_HOST": "hub.example.test"}, wantErr: "AUTH_FORWARDED_URI"},
+		{
+			name:    "relative path",
+			env:     map[string]string{"AUTH_FORWARDED_HOST": "hub.example.test", "AUTH_FORWARDED_URI": "workspaces/a/b"},
+			wantErr: "AUTH_FORWARDED_URI",
+		},
+		{
+			name: "zero timeout",
+			env: map[string]string{
+				"AUTH_FORWARDED_HOST": "hub.example.test", "AUTH_FORWARDED_URI": "/workspaces/a/b/ssh-ws", "AUTH_TIMEOUT": "0s",
+			},
+			wantErr: "AUTH_TIMEOUT",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("AUTH_URL", "http://authmiddleware:8080/bearer-auth")
+			for k, v := range tt.env {
+				t.Setenv(k, v)
+			}
+			_, err := LoadConfig()
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("error = %v, want it to name %s", err, tt.wantErr)
+			}
+		})
+	}
+	t.Run("not a URL", func(t *testing.T) {
+		t.Setenv("AUTH_URL", "authmiddleware:8080")
+		t.Setenv("AUTH_FORWARDED_HOST", "hub.example.test")
+		t.Setenv("AUTH_FORWARDED_URI", "/workspaces/a/b/ssh-ws")
+		if _, err := LoadConfig(); err == nil || !strings.Contains(err.Error(), "AUTH_URL") {
+			t.Errorf("error = %v, want it to name AUTH_URL", err)
+		}
+	})
 }
 
 func TestConfigRejectsTargetHealthIntervalBelowProbeTimeout(t *testing.T) {
