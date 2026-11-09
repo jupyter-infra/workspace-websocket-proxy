@@ -91,6 +91,7 @@ func (s *Server) ListenAndServe() error {
 		"pingInterval", s.config.PingInterval,
 		"pingTimeout", s.config.PingTimeout,
 		"targetHealthInterval", s.config.TargetHealthInterval,
+		"tokenCheck", s.auth != nil,
 	)
 
 	s.startTargetProber()
