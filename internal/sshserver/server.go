@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"sync"
@@ -139,13 +140,23 @@ func New(config *Config, logger logr.Logger) (*Server, error) {
 // ListenAndServe starts the SSH server and blocks until it stops, returning
 // ssh.ErrServerClosed after a Shutdown.
 func (s *Server) ListenAndServe() error {
+	listener, err := net.Listen("tcp", s.config.ListenAddr)
+	if err != nil {
+		return err
+	}
+	return s.Serve(listener)
+}
+
+// Serve accepts SSH connections on listener, which must be bound to the loopback
+// address the configuration was validated for.
+func (s *Server) Serve(listener net.Listener) error {
 	s.logger.Info("Starting SSH server",
-		"addr", s.config.ListenAddr,
+		"addr", listener.Addr().String(),
 		"maxSessions", s.config.MaxSessions,
 		"idleTimeout", s.config.IdleTimeout,
 		"loginShell", s.config.LoginShell,
 		"authentication", "none (loopback only, authenticated at the ingress)")
-	return s.ssh.ListenAndServe()
+	return s.ssh.Serve(listener)
 }
 
 // Shutdown closes the listener and drains active connections until ctx expires,

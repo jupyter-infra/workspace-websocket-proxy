@@ -6,7 +6,6 @@ Distributed under the terms of the MIT license
 package sshserver_test
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -18,116 +17,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-logr/logr"
-	"github.com/go-logr/zapr"
 	"github.com/gorilla/websocket"
 	"github.com/pkg/sftp"
-	"go.uber.org/zap"
 	gossh "golang.org/x/crypto/ssh"
 
-	"github.com/jupyter-infra/workspace-websocket-proxy/internal/proxy"
-	"github.com/jupyter-infra/workspace-websocket-proxy/internal/sshserver"
+	"github.com/jupyter-infra/workspace-websocket-proxy/internal/testutil"
 )
 
 const (
 	startupTimeout = 5 * time.Second
 	dialTimeout    = 10 * time.Second
 )
-
-func testLogger() logr.Logger {
-	zapLog, _ := zap.NewDevelopment()
-	return zapr.NewLogger(zapLog)
-}
-
-func freeLoopbackPort(t *testing.T) int {
-	t.Helper()
-
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("failed to reserve a port: %v", err)
-	}
-	defer func() { _ = listener.Close() }()
-
-	return listener.Addr().(*net.TCPAddr).Port
-}
-
-func waitForListener(t *testing.T, addr string) {
-	t.Helper()
-
-	deadline := time.Now().Add(startupTimeout)
-	for time.Now().Before(deadline) {
-		conn, err := net.DialTimeout("tcp", addr, 200*time.Millisecond)
-		if err == nil {
-			_ = conn.Close()
-			return
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Fatalf("nothing listening on %s after %s", addr, startupTimeout)
-}
-
-func startSSHServer(t *testing.T) string {
-	t.Helper()
-
-	port := freeLoopbackPort(t)
-	config := &sshserver.Config{
-		ListenAddr:  fmt.Sprintf("127.0.0.1:%d", port),
-		HostKeyPath: filepath.Join(t.TempDir(), "host_key"),
-		MaxSessions: 5,
-	}
-
-	server, err := sshserver.New(config, testLogger())
-	if err != nil {
-		t.Fatalf("failed to create SSH server: %v", err)
-	}
-
-	go func() { _ = server.ListenAndServe() }()
-	t.Cleanup(func() { _ = server.Shutdown(context.Background()) })
-
-	waitForListener(t, config.ListenAddr)
-	return config.ListenAddr
-}
-
-func startProxy(t *testing.T, target string) string {
-	t.Helper()
-
-	host, portStr, err := net.SplitHostPort(target)
-	if err != nil {
-		t.Fatalf("invalid target %q: %v", target, err)
-	}
-	targetPort, err := net.LookupPort("tcp", portStr)
-	if err != nil {
-		t.Fatalf("invalid target port %q: %v", portStr, err)
-	}
-
-	listenPort := freeLoopbackPort(t)
-	config := &proxy.Config{
-		ListenAddr:         fmt.Sprintf("127.0.0.1:%d", listenPort),
-		TargetHost:         host,
-		TargetPort:         targetPort,
-		MaxSessionDuration: time.Minute,
-		PingInterval:       time.Second,
-		PingTimeout:        2 * time.Second,
-		MaxConnections:     5,
-		ReadLimit:          65536,
-
-		// The target here is the real SSH server, so exercise the banner check
-		// rather than the bare dial.
-		TargetHealthBannerPrefix: "SSH-2.0-",
-		TargetHealthInterval:     100 * time.Millisecond,
-	}
-
-	server := proxy.NewServer(config, testLogger())
-	go func() {
-		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			return
-		}
-	}()
-	t.Cleanup(func() { _ = server.Shutdown(context.Background()) })
-
-	waitForListener(t, config.ListenAddr)
-	return config.ListenAddr
-}
 
 type wsConn struct {
 	ws      *websocket.Conn
@@ -210,7 +110,7 @@ func dialSSHThroughProxy(t *testing.T, proxyAddr string) *gossh.Client {
 
 func newSessionStack(t *testing.T) *gossh.Client {
 	t.Helper()
-	return dialSSHThroughProxy(t, startProxy(t, startSSHServer(t)))
+	return dialSSHThroughProxy(t, testutil.StartProxy(t, testutil.StartSSHServer(t)))
 }
 
 func TestSSHOverWebSocketRunsCommand(t *testing.T) {
@@ -465,7 +365,7 @@ func TestLocalPortForwardRejectsNonLoopbackDestination(t *testing.T) {
 }
 
 func TestProxyTargetHealthReflectsSSHServer(t *testing.T) {
-	proxyAddr := startProxy(t, startSSHServer(t))
+	proxyAddr := testutil.StartProxy(t, testutil.StartSSHServer(t))
 
 	url := fmt.Sprintf("http://%s/health/target", proxyAddr)
 

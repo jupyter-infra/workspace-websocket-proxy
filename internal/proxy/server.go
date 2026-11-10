@@ -75,8 +75,17 @@ func NewServer(config *Config, logger logr.Logger) *Server {
 	return s
 }
 
-// ListenAndServe starts the target prober and the HTTP server.
+// ListenAndServe binds the configured address and serves on it.
 func (s *Server) ListenAndServe() error {
+	listener, err := net.Listen("tcp", s.config.ListenAddr)
+	if err != nil {
+		return err
+	}
+	return s.Serve(listener)
+}
+
+// Serve starts the target prober and serves HTTP on listener.
+func (s *Server) Serve(listener net.Listener) error {
 	s.logger.Info("Starting WebSocket proxy",
 		"addr", s.config.ListenAddr,
 		"target", s.config.TargetAddr(),
@@ -88,7 +97,7 @@ func (s *Server) ListenAndServe() error {
 	)
 
 	s.startTargetProber()
-	return s.httpServer.ListenAndServe()
+	return s.httpServer.Serve(listener)
 }
 
 // Shutdown gracefully stops the server and the target prober.

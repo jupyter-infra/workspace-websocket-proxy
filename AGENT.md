@@ -159,6 +159,7 @@ regression.
 | `internal/sshserver/forward.go` | Reverse port forwarding, loopback-pinned |
 | `internal/sshserver/shell.go` | Shell selection, command assembly, environment merging |
 | `internal/sshserver/hostkey.go` | Host key load, generate and persist atomically |
+| `internal/testutil/` | Starts the real proxy and SSH server in process for tests, on listeners they own |
 | `Dockerfile` | The sidecar image |
 | `images/remote-access-server/Dockerfile` | The binary-carrier image |
 | `test/carrier/Dockerfile` | Consumer that proves the `COPY --from` contract |
@@ -190,6 +191,10 @@ use-after-close in the PTY resize path, and plain `go test` passes without it.
 proxy over a WebSocket, in process, with no cluster and no `ssh` or `websocat`
 binaries. It adapts the WebSocket to a `net.Conn` and hands it to an SSH client, the
 same way a `ProxyCommand` does.
+
+The two servers come from `internal/testutil`, which binds each listener itself and
+hands it to `Serve`, so no other process can take the port between the reservation
+and the bind.
 
 ### End-to-End Testing
 
