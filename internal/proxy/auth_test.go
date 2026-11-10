@@ -208,6 +208,75 @@ func TestTokenCheckRefusesBeforeTheUpgrade(t *testing.T) {
 	}
 }
 
+func TestTokenCheckDoesNotFollowARedirect(t *testing.T) {
+	tcpAddr, cleanupTCP := startEchoTCPServer(t)
+	defer cleanupTCP()
+	middleware := newFakeMiddleware(t)
+	redirecting := httptest.NewServer(http.RedirectHandler(middleware.server.URL, http.StatusFound))
+	defer redirecting.Close()
+	ts, server, _ := checkedServer(t, tcpAddr, redirecting.URL)
+
+	header := http.Header{"Authorization": {"Bearer good"}}
+	ws, resp, err := websocket.DefaultDialer.Dial(wsURL(ts, "/"), header)
+	if err == nil {
+		_ = ws.Close()
+		t.Fatal("a redirect to an accepting page let the connection through")
+	}
+	if resp == nil || resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("response = %v, want 503 for a redirecting middleware address", resp)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	if !strings.Contains(string(body), "Token check failed (HTTP 302)") {
+		t.Errorf("body = %q", body)
+	}
+	if calls, _ := middleware.lastHeaders(); calls != 0 {
+		t.Errorf("the redirect target was called %d times, want never", calls)
+	}
+	assertMetricPresent(t, server, `ws_proxy_connection_errors_total{reason="auth_unavailable"} 1`)
+}
+
+func TestTokenCheckIgnoresAClientThatLeftDuringTheCheck(t *testing.T) {
+	tcpAddr, cleanupTCP := startEchoTCPServer(t)
+	defer cleanupTCP()
+	started := make(chan struct{}, 1)
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		started <- struct{}{}
+		select {
+		case <-r.Context().Done():
+		case <-time.After(2 * time.Second):
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer slow.Close()
+	ts, server, _ := checkedServer(t, tcpAddr, slow.URL)
+
+	// A raw client sends the upgrade request and hangs up while the check is in flight.
+	conn, err := net.Dial("tcp", ts.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = io.WriteString(conn, "GET / HTTP/1.1\r\nHost: sidecar\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"+
+		"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nAuthorization: Bearer good\r\n\r\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the token check never reached the middleware")
+	}
+	_ = conn.Close()
+
+	waitFor(t, func() bool { return activeConnections(t, ts.URL) == 0 })
+	time.Sleep(100 * time.Millisecond)
+	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	w := httptest.NewRecorder()
+	server.httpServer.Handler.ServeHTTP(w, req)
+	if strings.Contains(w.Body.String(), `ws_proxy_connection_errors_total{reason="auth_unavailable"}`) {
+		t.Error("a client that hung up during the check was counted as a middleware outage")
+	}
+}
+
 func TestTokenCheckRefusesWhenTheMiddlewareIsUnreachable(t *testing.T) {
 	tcpAddr, cleanupTCP := startEchoTCPServer(t)
 	defer cleanupTCP()

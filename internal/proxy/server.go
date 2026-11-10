@@ -178,13 +178,18 @@ var upgrader = websocket.Upgrader{
 	CheckOrigin: func(_ *http.Request) bool { return true },
 }
 
-// handleWebSocket upgrades the HTTP connection and starts a proxied session.
-// Precondition: authentication is handled externally by Traefik ForwardAuth
+// handleWebSocket upgrades the HTTP connection and starts a proxied session. The
+// ingress validates the token first; with AUTH_URL set the handler asks the auth
+// middleware again before upgrading.
 func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	logger := s.logger.WithValues("remoteAddr", r.RemoteAddr)
 
 	if s.auth != nil {
 		if failure := s.auth.check(r.Context(), r); failure != nil {
+			if r.Context().Err() != nil {
+				// The client left during the check; there is nothing to answer or count.
+				return
+			}
 			logger.Info("Connection refused by the token check", "status", failure.status, "reason", failure.reason)
 			s.metrics.ConnectionErrors.WithLabelValues(failure.reason).Inc()
 			http.Error(w, failure.message, failure.status)

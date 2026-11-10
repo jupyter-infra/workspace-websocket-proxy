@@ -46,7 +46,12 @@ func newAuthCheck(config *Config) *authCheck {
 		url:           config.AuthURL,
 		forwardedHost: config.AuthForwardedHost,
 		forwardedURI:  config.AuthForwardedURI,
-		client:        &http.Client{Timeout: config.AuthTimeout},
+		client: &http.Client{
+			Timeout: config.AuthTimeout,
+			// A redirect to a page that answers 200 would accept any token; the 3xx
+			// itself lands in the refusing branch of check instead.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
 	}
 }
 
