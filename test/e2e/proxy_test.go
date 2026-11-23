@@ -107,7 +107,7 @@ var _ = Describe("WebSocket Proxy", func() {
 			activityURL := "http://127.0.0.1:18083/workspaces/e2e/ws-proxy-e2e/activity"
 			// Sessions the earlier specs closed through a killed port-forward can
 			// still be draining; start from zero so their closes cannot move the time.
-			Eventually(func() int {
+			Eventually(func() (int, error) {
 				return activeConnections("http://127.0.0.1:18083/health")
 			}, 10*time.Second, 200*time.Millisecond).Should(Equal(0))
 			before := readActivity(activityURL)
@@ -116,6 +116,11 @@ var _ = Describe("WebSocket Proxy", func() {
 			u := url.URL{Scheme: "ws", Host: "127.0.0.1:18083", Path: "/"}
 			ws, _, err := websocket.DefaultDialer.Dial(u.String(), nil)
 			Expect(err).NotTo(HaveOccurred())
+			// An echoed frame proves the session has opened its tunnel to the target.
+			Expect(ws.WriteMessage(websocket.BinaryMessage, []byte("ping"))).To(Succeed())
+			_, echoed, err := ws.ReadMessage()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(echoed)).To(Equal("ping"))
 
 			// The timestamp has second resolution, so wait past one tick.
 			time.Sleep(1100 * time.Millisecond)
@@ -126,7 +131,7 @@ var _ = Describe("WebSocket Proxy", func() {
 			ws.Close()
 			// A port-forward propagates the close with some delay; the proxy's own
 			// count says when the session is gone.
-			Eventually(func() int {
+			Eventually(func() (int, error) {
 				return activeConnections("http://127.0.0.1:18083/health")
 			}, 10*time.Second, 200*time.Millisecond).Should(Equal(0))
 			closed := readActivity(activityURL)
@@ -170,16 +175,20 @@ func readActivity(activityURL string) time.Time {
 	return ts
 }
 
-// activeConnections returns the proxy's open-session count from /health.
-func activeConnections(healthURL string) int {
-	GinkgoHelper()
+// activeConnections returns the proxy's open-session count from /health. A failed
+// read is returned rather than asserted, so an Eventually polling it retries.
+func activeConnections(healthURL string) (int, error) {
 	resp, err := http.Get(healthURL)
-	Expect(err).NotTo(HaveOccurred())
+	if err != nil {
+		return 0, err
+	}
 	defer resp.Body.Close()
 
 	var body struct {
 		ActiveConnections int `json:"activeConnections"`
 	}
-	Expect(json.NewDecoder(resp.Body).Decode(&body)).To(Succeed())
-	return body.ActiveConnections
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		return 0, err
+	}
+	return body.ActiveConnections, nil
 }
