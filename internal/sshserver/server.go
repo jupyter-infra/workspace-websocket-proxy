@@ -114,7 +114,6 @@ func New(config *Config, logger logr.Logger) (*Server, error) {
 	forwardHandler := newLoopbackForwardHandler(logger)
 
 	s.ssh = &ssh.Server{
-		Addr:                          config.ListenAddr,
 		HostSigners:                   []ssh.Signer{signer},
 		IdleTimeout:                   config.IdleTimeout,
 		Handler:                       s.handleSession,
