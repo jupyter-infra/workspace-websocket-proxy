@@ -184,7 +184,8 @@ func probeTarget(ctx context.Context, addr, bannerPrefix string) error {
 var upgrader = websocket.Upgrader{
 	ReadBufferSize:  4096,
 	WriteBufferSize: 4096,
-	// Origin check is handled by Traefik ForwardAuth before traffic reaches us.
+	// No origin check: the connection token travels in the request, not in a
+	// cookie, so a cross-site page cannot present it.
 	CheckOrigin: func(_ *http.Request) bool { return true },
 }
 

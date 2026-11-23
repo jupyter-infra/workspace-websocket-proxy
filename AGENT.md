@@ -98,14 +98,19 @@ address, because that is what a cancel names.
 ### Token check
 
 The ingress is the first gate, and the sidecar's own port is reachable from any pod
-where network policy is not enforced, which on EKS is the default. With `AUTH_URL`
-set, `handleWebSocket` sends the auth middleware's `/bearer-auth` the request's
-token with this workspace's path as `X-Forwarded-Uri` before the upgrade, and
-refuses on anything but 200, with 503 when the middleware did not answer. The path
-and host come from configuration, never from the request: a token is bound to one
-workspace's path, and a client able to name the path could present a token for a
-workspace of its own. Unset, the sidecar relays as before, which is what keeps
-existing deployments unchanged until the chart turns the check on.
+in the cluster unless a NetworkPolicy selects the pod and the network plugin
+enforces it. With `AUTH_URL` set, `handleWebSocket` sends the auth middleware's
+`/bearer-auth` the request's token, from the `Authorization: Bearer` header or,
+without an `Authorization` header, from the `token` query parameter, with this
+workspace's path as `X-Forwarded-Uri` before the upgrade. A 401 or 403 is passed
+through; any other answer, a redirect or no answer included, is 503; a header with
+another scheme or a token outside the bearer token alphabet is refused without a
+call. The path and host come from configuration, never from the request: a token is
+bound to one workspace's path, and a client able to name the path could present a
+token for a workspace of its own. `AUTH_CA_FILE` carries the CA of a middleware
+serving TLS from a private one, which the aws-oidc chart does by default. Without
+`AUTH_URL` the sidecar relays as before, which is what keeps existing deployments
+unchanged until the chart turns the check on.
 
 ### Health endpoints
 
@@ -174,7 +179,9 @@ regression.
 |------------------|---------|
 | `cmd/ws-proxy/` | Sidecar entry point, `--healthcheck` mode, graceful shutdown |
 | `cmd/remote-access-server/` | SSH server entry point, flag overrides |
-| `internal/proxy/server.go` | HTTP server, `/health`, `/health/target`, WebSocket upgrade |
+| `internal/proxy/server.go` | HTTP server, `/health`, `/health/target`, `/activity`, WebSocket upgrade |
+| `internal/proxy/activity.go` | Open-session tracker behind `/activity` |
+| `internal/proxy/auth.go` | Token check against the auth middleware |
 | `internal/proxy/bridge.go` | Bidirectional WebSocket ↔ TCP copy, binary frames only |
 | `internal/proxy/session.go` | Session lifecycle |
 | `internal/proxy/targethealth.go` | Background target prober and its cached result |
