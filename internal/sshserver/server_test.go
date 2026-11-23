@@ -105,12 +105,12 @@ func TestServeAcceptsANonLoopbackListenerWithOverride(t *testing.T) {
 	_ = client.Close()
 }
 
-func listenOn(t *testing.T, addr string) net.Listener {
+func loopbackListener(t *testing.T) net.Listener {
 	t.Helper()
 
-	listener, err := net.Listen("tcp", addr)
+	listener, err := net.Listen("tcp", loopbackIPv4+":0")
 	if err != nil {
-		t.Fatalf("failed to listen on %s: %v", addr, err)
+		t.Fatalf("failed to listen on loopback: %v", err)
 	}
 	t.Cleanup(func() { _ = listener.Close() })
 	return listener
@@ -131,7 +131,7 @@ func (l reportedAddr) Addr() net.Addr { return l.addr }
 func wildcardListener(t *testing.T) (net.Listener, string) {
 	t.Helper()
 
-	inner := listenOn(t, loopbackIPv4+":0")
+	inner := loopbackListener(t)
 	port := inner.Addr().(*net.TCPAddr).Port
 	wildcard := &net.TCPAddr{IP: net.IPv4zero, Port: port}
 	return reportedAddr{Listener: inner, addr: wildcard}, inner.Addr().String()
@@ -223,7 +223,7 @@ func TestAllowReverseForwardRejectsWildcardBind(t *testing.T) {
 func startTestServer(t *testing.T) (*Server, string) {
 	t.Helper()
 
-	listener := listenOn(t, loopbackIPv4+":0")
+	listener := loopbackListener(t)
 
 	config := testConfig(t)
 	config.ListenAddr = listener.Addr().String()
@@ -431,7 +431,7 @@ func TestShutdownFallsBackToCloseAfterDrainDeadline(t *testing.T) {
 }
 
 func TestListenAndServeReportsAnOccupiedAddress(t *testing.T) {
-	occupant := listenOn(t, loopbackIPv4+":0")
+	occupant := loopbackListener(t)
 
 	config := testConfig(t)
 	config.ListenAddr = occupant.Addr().String()
