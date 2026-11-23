@@ -146,6 +146,10 @@ func TestTokenCheckRefusesBeforeTheUpgrade(t *testing.T) {
 			path: "/?token=good", wantStatus: http.StatusUnauthorized, wantBody: messageMissingToken, wantCalls: 0,
 			wantReason: "unauthorized",
 		},
+		{
+			name: "control byte in the query token", path: "/?token=%0Agood",
+			wantStatus: http.StatusUnauthorized, wantBody: messageMalformedToken, wantCalls: 0, wantReason: "unauthorized",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

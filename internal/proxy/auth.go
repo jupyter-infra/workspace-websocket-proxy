@@ -22,10 +22,13 @@ const (
 	reasonAuthUnavailable = "auth_unavailable"
 )
 
-// A request that carries no token at all: the client's message and the log's cause.
+// Refusals answered before the middleware is asked: the client's message and the
+// log's cause.
 const (
-	messageMissingToken = "Missing connection token"
-	causeMissingToken   = "no token"
+	messageMissingToken   = "Missing connection token"
+	causeMissingToken     = "no token"
+	messageMalformedToken = "Malformed connection token"
+	causeMalformedToken   = "token has bytes outside the bearer token alphabet"
 )
 
 // authCheck asks the auth middleware whether a connection's token is valid for
@@ -78,6 +81,12 @@ func (a *authCheck) check(ctx context.Context, r *http.Request) *authFailure {
 			status: http.StatusUnauthorized, reason: reasonUnauthorized, message: messageMissingToken, cause: causeMissingToken,
 		}
 	}
+	if !isToken68(token) {
+		return &authFailure{
+			status: http.StatusUnauthorized, reason: reasonUnauthorized,
+			message: messageMalformedToken, cause: causeMalformedToken,
+		}
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.url, nil)
 	if err != nil {
 		return unavailable("Token check unavailable", err.Error())
@@ -124,4 +133,20 @@ func bearerToken(r *http.Request) string {
 		return ""
 	}
 	return r.URL.Query().Get("token")
+}
+
+// isToken68 reports whether s uses only the bearer token alphabet of RFC 6750. A
+// control byte from the query would make the transport refuse the outbound header,
+// which would count as a middleware outage.
+func isToken68(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case 'A' <= c && c <= 'Z', 'a' <= c && c <= 'z', '0' <= c && c <= '9':
+		case c == '-', c == '.', c == '_', c == '~', c == '+', c == '/', c == '=':
+		default:
+			return false
+		}
+	}
+	return true
 }
