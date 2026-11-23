@@ -49,7 +49,20 @@ func TestConfigDefaults(t *testing.T) {
 	}
 }
 
+// clearTokenCheckEnv makes a test independent of AUTH_* and WORKSPACE_* variables
+// exported in the developer's shell; LoadConfig reads an empty value as unset.
+func clearTokenCheckEnv(t *testing.T) {
+	t.Helper()
+	for _, key := range []string{
+		"AUTH_URL", "AUTH_FORWARDED_HOST", "AUTH_FORWARDED_URI", "AUTH_TIMEOUT", "AUTH_CA_FILE",
+		"WORKSPACE_NAMESPACE", "WORKSPACE_NAME",
+	} {
+		t.Setenv(key, "")
+	}
+}
+
 func TestConfigLeavesTheTokenCheckOffByDefault(t *testing.T) {
+	clearTokenCheckEnv(t)
 	config, err := LoadConfig()
 	if err != nil {
 		t.Fatal(err)
@@ -60,6 +73,7 @@ func TestConfigLeavesTheTokenCheckOffByDefault(t *testing.T) {
 }
 
 func TestConfigBuildsTheWorkspacePathForTheTokenCheck(t *testing.T) {
+	clearTokenCheckEnv(t)
 	t.Setenv("AUTH_URL", "http://authmiddleware.jupyter-k8s:8080/bearer-auth")
 	t.Setenv("AUTH_FORWARDED_HOST", "hub.example.test")
 	t.Setenv("WORKSPACE_NAMESPACE", "team-a")
@@ -87,6 +101,7 @@ func TestConfigBuildsTheWorkspacePathForTheTokenCheck(t *testing.T) {
 }
 
 func TestConfigLoadsTheTokenCheckCA(t *testing.T) {
+	clearTokenCheckEnv(t)
 	issuer := httptest.NewTLSServer(http.NotFoundHandler())
 	t.Cleanup(issuer.Close)
 	cert := issuer.Certificate()
@@ -130,6 +145,7 @@ func TestConfigLoadsTheTokenCheckCA(t *testing.T) {
 }
 
 func TestConfigRejectsAnIncompleteTokenCheck(t *testing.T) {
+	clearTokenCheckEnv(t)
 	tests := []struct {
 		name    string
 		env     map[string]string
