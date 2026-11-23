@@ -82,6 +82,23 @@ func TestTokenCheckIsOffWithoutAMiddlewareAddress(t *testing.T) {
 	echoFrame(t, dialWebSocket(t, ts, "/", nil))
 }
 
+// The operator's idle probe carries no token, so the activity endpoint answers
+// without one even with the check on.
+func TestActivityEndpointNeedsNoTokenWithTheCheckOn(t *testing.T) {
+	middleware := newFakeMiddleware(t)
+	ts, _, clock := startProxy(t, "127.0.0.1:1", middleware.server.URL)
+	start := clock.now()
+
+	for _, path := range []string{activityPath, "/workspaces/team-a/ws1" + activityPath} {
+		if got := readActivity(t, ts.URL+path); !got.Equal(start) {
+			t.Errorf("lastActiveTimestamp at %s = %v, want the start time %v", path, got, start)
+		}
+	}
+	if calls, _ := middleware.lastHeaders(); calls != 0 {
+		t.Errorf("the middleware was asked %d times for an idle probe", calls)
+	}
+}
+
 func TestTokenCheckAsksTheMiddlewareForThisWorkspace(t *testing.T) {
 	tcpAddr, cleanupTCP := startEchoTCPServer(t)
 	defer cleanupTCP()
