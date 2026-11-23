@@ -67,10 +67,7 @@ func NewServer(config *Config, logger logr.Logger) *Server {
 	mux.Handle(metricsPath, promhttp.HandlerFor(s.metrics.Registry, promhttp.HandlerOpts{}))
 	mux.HandleFunc("/", s.handleWebSocket)
 
-	s.httpServer = &http.Server{
-		Addr:    config.ListenAddr,
-		Handler: mux,
-	}
+	s.httpServer = &http.Server{Handler: mux}
 
 	return s
 }
@@ -87,7 +84,7 @@ func (s *Server) ListenAndServe() error {
 // Serve starts the target prober and serves HTTP on listener.
 func (s *Server) Serve(listener net.Listener) error {
 	s.logger.Info("Starting WebSocket proxy",
-		"addr", s.config.ListenAddr,
+		"addr", listener.Addr().String(),
 		"target", s.config.TargetAddr(),
 		"maxConnections", s.config.MaxConnections,
 		"maxSessionDuration", s.config.MaxSessionDuration,
