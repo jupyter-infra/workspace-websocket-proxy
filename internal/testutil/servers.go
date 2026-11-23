@@ -9,6 +9,7 @@ Distributed under the terms of the MIT license
 package testutil
 
 import (
+	"bufio"
 	"context"
 	"net"
 	"path/filepath"
@@ -54,7 +55,24 @@ func StartSSHServer(t *testing.T) string {
 	}
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(func() { _ = server.Shutdown(context.Background()) })
+	awaitGreeting(t, config.ListenAddr)
 	return config.ListenAddr
+}
+
+// awaitGreeting reads the SSH server's version line, which it writes only once
+// Serve has accepted. gliderlabs registers the listener inside Serve and a Shutdown
+// that runs first is lost, leaving Serve blocked in Accept.
+func awaitGreeting(t *testing.T, addr string) {
+	t.Helper()
+	conn, err := net.DialTimeout("tcp", addr, 5*time.Second)
+	if err != nil {
+		t.Fatalf("failed to dial the SSH server: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := bufio.NewReader(conn).ReadString('\n'); err != nil {
+		t.Fatalf("no greeting from the SSH server: %v", err)
+	}
 }
 
 // StartProxy runs the real sidecar on loopback in front of target and returns its
