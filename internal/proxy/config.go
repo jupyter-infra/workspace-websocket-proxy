@@ -6,6 +6,7 @@ Distributed under the terms of the MIT license
 package proxy
 
 import (
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"net/url"
@@ -81,6 +82,13 @@ type Config struct {
 
 	// AuthTimeout bounds one token check.
 	AuthTimeout time.Duration
+
+	// AuthCAFile is a PEM bundle the middleware's certificate must chain to, for a
+	// middleware serving TLS from a private CA. Empty trusts the system roots.
+	AuthCAFile string
+
+	// AuthRootCAs is the pool loaded from AuthCAFile.
+	AuthRootCAs *x509.CertPool
 }
 
 // LoadConfig reads configuration from environment variables with sensible defaults.
@@ -107,6 +115,7 @@ func LoadConfig() (*Config, error) {
 		AuthForwardedHost: getEnv("AUTH_FORWARDED_HOST", ""),
 		AuthForwardedURI:  getEnv("AUTH_FORWARDED_URI", workspaceWebSocketPath()),
 		AuthTimeout:       getDurationEnv("AUTH_TIMEOUT", defaultAuthTimeout),
+		AuthCAFile:        getEnv("AUTH_CA_FILE", ""),
 	}
 
 	if config.TargetPort < 1 || config.TargetPort > 65535 {
@@ -134,8 +143,28 @@ func LoadConfig() (*Config, error) {
 	if err := config.validateAuth(); err != nil {
 		return nil, err
 	}
+	if config.AuthURL != "" && config.AuthCAFile != "" {
+		pool, err := loadCertPool(config.AuthCAFile)
+		if err != nil {
+			return nil, fmt.Errorf("AUTH_CA_FILE: %w", err)
+		}
+		config.AuthRootCAs = pool
+	}
 
 	return config, nil
+}
+
+// loadCertPool reads a PEM bundle into a pool, refusing a file with no certificate.
+func loadCertPool(path string) (*x509.CertPool, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(data) {
+		return nil, fmt.Errorf("%s holds no PEM certificate", path)
+	}
+	return pool, nil
 }
 
 // validateAuth checks the token check's settings once an address is given.

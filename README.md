@@ -102,6 +102,7 @@ The binary is statically linked, so it runs on any Linux base image.
 | `WORKSPACE_NAMESPACE` / `WORKSPACE_NAME` | | This workspace, from the pod's downward API (`metadata.namespace` and the `workspace.jupyter.org/workspace-name` label). They form the path the token must match, `/workspaces/<namespace>/<name>/ssh-ws`. |
 | `AUTH_FORWARDED_URI` | derived | That path, for a deployment whose route differs from the aws-oidc chart's |
 | `AUTH_TIMEOUT` | `5s` | Bound on one token check |
+| `AUTH_CA_FILE` | | PEM bundle the middleware's certificate must chain to, for a middleware serving TLS from a private CA, as the aws-oidc chart's does by default. Empty trusts the system roots. The check never goes through a proxy from the environment. |
 
 `remote-access-server`, from the environment, with `--port`, `--host-key` and
 `--login-shell` overriding:

@@ -6,6 +6,12 @@ Distributed under the terms of the MIT license
 package proxy
 
 import (
+	"crypto/x509"
+	"encoding/pem"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -78,6 +84,49 @@ func TestConfigBuildsTheWorkspacePathForTheTokenCheck(t *testing.T) {
 	if config.AuthForwardedURI != "/remote/team-a/ws1" {
 		t.Errorf("AuthForwardedURI = %q, want the explicit value to win", config.AuthForwardedURI)
 	}
+}
+
+func TestConfigLoadsTheTokenCheckCA(t *testing.T) {
+	issuer := httptest.NewTLSServer(http.NotFoundHandler())
+	t.Cleanup(issuer.Close)
+	cert := issuer.Certificate()
+	caFile := filepath.Join(t.TempDir(), "ca.crt")
+	if err := os.WriteFile(caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AUTH_URL", "https://authmiddleware:8443/bearer-auth")
+	t.Setenv("AUTH_FORWARDED_HOST", "hub.example.test")
+	t.Setenv("AUTH_FORWARDED_URI", "/workspaces/a/b/ssh-ws")
+	t.Setenv("AUTH_CA_FILE", caFile)
+
+	config, err := LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := x509.NewCertPool()
+	want.AddCert(cert)
+	if config.AuthRootCAs == nil || !config.AuthRootCAs.Equal(want) {
+		t.Errorf("AuthRootCAs does not hold the certificate from %s", caFile)
+	}
+
+	for name, contents := range map[string]string{"not a certificate": "hello", "empty": ""} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "ca.crt")
+			if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("AUTH_CA_FILE", path)
+			if _, err := LoadConfig(); err == nil || !strings.Contains(err.Error(), "AUTH_CA_FILE") {
+				t.Errorf("error = %v, want it to name AUTH_CA_FILE", err)
+			}
+		})
+	}
+	t.Run("missing file", func(t *testing.T) {
+		t.Setenv("AUTH_CA_FILE", filepath.Join(t.TempDir(), "absent.crt"))
+		if _, err := LoadConfig(); err == nil || !strings.Contains(err.Error(), "AUTH_CA_FILE") {
+			t.Errorf("error = %v, want it to name AUTH_CA_FILE", err)
+		}
+	})
 }
 
 func TestConfigRejectsAnIncompleteTokenCheck(t *testing.T) {

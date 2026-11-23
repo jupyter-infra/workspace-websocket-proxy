@@ -7,6 +7,7 @@ package proxy
 
 import (
 	"context"
+	"crypto/x509"
 	"io"
 	"net"
 	"net/http"
@@ -31,7 +32,22 @@ type fakeMiddleware struct {
 func newFakeMiddleware(t *testing.T) *fakeMiddleware {
 	t.Helper()
 	f := &fakeMiddleware{}
-	f.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	f.server = httptest.NewServer(f.handler())
+	t.Cleanup(f.server.Close)
+	return f
+}
+
+// newFakeTLSMiddleware serves the fake over TLS from httptest's own certificate.
+func newFakeTLSMiddleware(t *testing.T) *fakeMiddleware {
+	t.Helper()
+	f := &fakeMiddleware{}
+	f.server = httptest.NewTLSServer(f.handler())
+	t.Cleanup(f.server.Close)
+	return f
+}
+
+func (f *fakeMiddleware) handler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.calls++
 		f.last = r.Header.Clone()
@@ -48,9 +64,7 @@ func newFakeMiddleware(t *testing.T) *fakeMiddleware {
 		default:
 			http.Error(w, "Invalid token", http.StatusUnauthorized)
 		}
-	}))
-	t.Cleanup(f.server.Close)
-	return f
+	})
 }
 
 func (f *fakeMiddleware) lastHeaders() (int, http.Header) {
@@ -295,6 +309,38 @@ func TestTokenCheckIgnoresAClientThatLeftDuringTheCheck(t *testing.T) {
 	server.httpServer.Handler.ServeHTTP(w, req)
 	if strings.Contains(w.Body.String(), `ws_proxy_connection_errors_total{reason="auth_unavailable"}`) {
 		t.Error("a client that hung up during the check was counted as a middleware outage")
+	}
+}
+
+// The aws-oidc chart serves the middleware over TLS from a CA of its own.
+func TestTokenCheckTrustsTheConfiguredCA(t *testing.T) {
+	tcpAddr, cleanupTCP := startEchoTCPServer(t)
+	defer cleanupTCP()
+	middleware := newFakeTLSMiddleware(t)
+	pool := x509.NewCertPool()
+	pool.AddCert(middleware.server.Certificate())
+	ts, _, _ := startProxy(t, tcpAddr, middleware.server.URL, func(c *Config) { c.AuthRootCAs = pool })
+
+	echoFrame(t, dialWebSocket(t, ts, "/", http.Header{"Authorization": {"Bearer good"}}))
+}
+
+func TestTokenCheckRefusesAMiddlewareCertificateItCannotVerify(t *testing.T) {
+	tcpAddr, cleanupTCP := startEchoTCPServer(t)
+	defer cleanupTCP()
+	middleware := newFakeTLSMiddleware(t)
+	ts, _, _ := startProxy(t, tcpAddr, middleware.server.URL)
+
+	header := http.Header{"Authorization": {"Bearer good"}}
+	ws, resp, err := websocket.DefaultDialer.Dial(wsURL(ts, "/"), header)
+	if err == nil {
+		_ = ws.Close()
+		t.Fatal("the connection was relayed on a certificate the sidecar cannot verify")
+	}
+	if resp == nil || resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("response = %v, want 503 for an unverifiable middleware certificate", resp)
+	}
+	if calls, _ := middleware.lastHeaders(); calls != 0 {
+		t.Errorf("the middleware answered %d calls over a connection the sidecar should not have completed", calls)
 	}
 }
 

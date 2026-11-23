@@ -7,6 +7,7 @@ package proxy
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"io"
 	"net/http"
@@ -48,12 +49,20 @@ func newAuthCheck(config *Config) *authCheck {
 	if config.AuthURL == "" {
 		return nil
 	}
+	// The middleware is a cluster service: no proxy from the environment, and the
+	// configured CA when it serves TLS from a private one.
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	if config.AuthRootCAs != nil {
+		transport.TLSClientConfig = &tls.Config{RootCAs: config.AuthRootCAs, MinVersion: tls.VersionTLS12}
+	}
 	return &authCheck{
 		url:           config.AuthURL,
 		forwardedHost: config.AuthForwardedHost,
 		forwardedURI:  config.AuthForwardedURI,
 		client: &http.Client{
-			Timeout: config.AuthTimeout,
+			Timeout:   config.AuthTimeout,
+			Transport: transport,
 			// A redirect to a page that answers 200 would accept any token; the 3xx
 			// itself lands in the refusing branch of check instead.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
