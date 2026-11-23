@@ -226,7 +226,7 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	ws, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		logger.Error(err, "WebSocket upgrade failed")
-		s.metrics.ConnectionErrors.WithLabelValues("upgrade_failed").Inc()
+		s.metrics.ConnectionErrors.WithLabelValues(reasonUpgradeFailed).Inc()
 		return
 	}
 	defer ws.Close()

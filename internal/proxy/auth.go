@@ -17,14 +17,6 @@ import (
 // authFailureBodyLimit bounds how much of the middleware's answer reaches the client.
 const authFailureBodyLimit = 256
 
-// Reasons on the connection error metric for a refused connection.
-const (
-	reasonUnauthorized     = "unauthorized"
-	reasonAuthUnavailable  = "auth_unavailable"
-	reasonChecksAtCap      = "auth_checks_at_cap"
-	reasonCapacityExceeded = "capacity_exceeded"
-)
-
 // Refusals answered before the middleware is asked: the client's message and the
 // log's cause.
 const (

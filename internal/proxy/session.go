@@ -107,7 +107,7 @@ func (s *Session) Run(ctx context.Context) error {
 	tcp, err := dialTCP(ctx, s.config.TargetAddr())
 	if err != nil {
 		s.logger.Error(err, "Failed to dial TCP target", "addr", s.config.TargetAddr())
-		s.metrics.ConnectionErrors.WithLabelValues("tcp_dial_failed").Inc()
+		s.metrics.ConnectionErrors.WithLabelValues(reasonTCPDialFailed).Inc()
 		return err
 	}
 	defer tcp.Close()
@@ -137,7 +137,7 @@ func (s *Session) Run(ctx context.Context) error {
 	maxDurationTimer := time.AfterFunc(s.config.MaxSessionDuration, func() {
 		s.logger.Info("Max session duration reached, closing connection",
 			"duration", s.config.MaxSessionDuration)
-		s.metrics.ConnectionErrors.WithLabelValues("max_duration").Inc()
+		s.metrics.ConnectionErrors.WithLabelValues(reasonMaxDuration).Inc()
 		_ = bridge.WriteControl(
 			websocket.CloseMessage,
 			websocket.FormatCloseMessage(websocket.CloseNormalClosure, "session duration limit reached"),
@@ -179,7 +179,7 @@ func (s *Session) pingLoop(ctx context.Context, bridge *Bridge, done chan struct
 		case <-ticker.C:
 			if err := bridge.WriteControl(websocket.PingMessage, nil, time.Now().Add(writeWait)); err != nil {
 				s.logger.Error(err, "Ping failed, closing connection")
-				s.metrics.ConnectionErrors.WithLabelValues("ping_failed").Inc()
+				s.metrics.ConnectionErrors.WithLabelValues(reasonPingFailed).Inc()
 				s.cancel()
 				return
 			}
