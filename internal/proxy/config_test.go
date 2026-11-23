@@ -18,6 +18,7 @@ import (
 )
 
 func TestConfigDefaults(t *testing.T) {
+	clearTokenCheckEnv(t)
 	config, err := LoadConfig()
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -202,6 +203,7 @@ func TestConfigRejectsAnIncompleteTokenCheck(t *testing.T) {
 }
 
 func TestConfigRejectsTargetHealthIntervalBelowProbeTimeout(t *testing.T) {
+	clearTokenCheckEnv(t)
 	t.Setenv("TARGET_HEALTH_INTERVAL", "1s")
 
 	if _, err := LoadConfig(); err == nil {
@@ -210,6 +212,7 @@ func TestConfigRejectsTargetHealthIntervalBelowProbeTimeout(t *testing.T) {
 }
 
 func TestConfigAcceptsTargetHealthInterval(t *testing.T) {
+	clearTokenCheckEnv(t)
 	t.Setenv("TARGET_HEALTH_INTERVAL", "5m")
 
 	config, err := LoadConfig()
@@ -222,6 +225,7 @@ func TestConfigAcceptsTargetHealthInterval(t *testing.T) {
 }
 
 func TestConfigBannerPrefixHonoursExplicitEmpty(t *testing.T) {
+	clearTokenCheckEnv(t)
 	t.Setenv("TARGET_HEALTH_BANNER_PREFIX", "")
 
 	config, err := LoadConfig()
