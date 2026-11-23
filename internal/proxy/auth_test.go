@@ -204,9 +204,16 @@ func TestTokenCheckIgnoresAClientThatLeftDuringTheCheck(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer slow.Close()
-	ts, server, _ := startProxy(t, tcpAddr, slow.URL)
+	server, _ := newProxy(t, tcpAddr, slow.URL)
+	returned := make(chan struct{})
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		server.httpServer.Handler.ServeHTTP(w, r)
+		close(returned)
+	}))
+	defer ts.Close()
 
-	// A raw client sends the upgrade request and hangs up while the check is in flight.
+	// The WebSocket dialer waits for the handshake answer, so only a raw client can
+	// hang up while the check is in flight.
 	conn, err := net.Dial("tcp", ts.Listener.Addr().String())
 	if err != nil {
 		t.Fatal(err)
@@ -223,8 +230,11 @@ func TestTokenCheckIgnoresAClientThatLeftDuringTheCheck(t *testing.T) {
 	}
 	_ = conn.Close()
 
-	waitFor(t, func() bool { return activeConnections(t, ts.URL) == 0 })
-	time.Sleep(100 * time.Millisecond)
+	select {
+	case <-returned:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the handler did not return after the client left")
+	}
 	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
 	w := httptest.NewRecorder()
 	server.httpServer.Handler.ServeHTTP(w, req)
