@@ -147,9 +147,13 @@ func TestConfigLoadsTheTokenCheckCA(t *testing.T) {
 
 func TestConfigRefusesATokenCheckSettingWithoutAnAddress(t *testing.T) {
 	clearTokenCheckEnv(t)
-	for _, key := range []string{"AUTH_FORWARDED_HOST", "AUTH_FORWARDED_URI", "AUTH_TIMEOUT", "AUTH_CA_FILE"} {
+	values := map[string]string{
+		"AUTH_FORWARDED_HOST": "hub.example.test", "AUTH_FORWARDED_URI": "/workspaces/a/b/ssh-ws",
+		"AUTH_TIMEOUT": "7s", "AUTH_CA_FILE": "/etc/ws-proxy/ca.crt",
+	}
+	for key, value := range values {
 		t.Run(key, func(t *testing.T) {
-			t.Setenv(key, "x")
+			t.Setenv(key, value)
 			_, err := LoadConfig()
 			if err == nil || !strings.Contains(err.Error(), key) || !strings.Contains(err.Error(), "AUTH_URL") {
 				t.Errorf("error = %v, want it to name %s and AUTH_URL", err, key)

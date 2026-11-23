@@ -103,6 +103,10 @@ type Config struct {
 // LoadConfig reads configuration from environment variables with sensible defaults.
 // Returns an error if any value is invalid.
 func LoadConfig() (*Config, error) {
+	authTimeout, err := parseDurationEnv(envAuthTimeout, defaultAuthTimeout)
+	if err != nil {
+		return nil, err
+	}
 	config := &Config{
 		ListenAddr:           getEnv("LISTEN_ADDR", ":8080"),
 		TargetHost:           getEnv("TARGET_HOST", "127.0.0.1"),
@@ -123,7 +127,7 @@ func LoadConfig() (*Config, error) {
 		AuthURL:           getEnv(envAuthURL, ""),
 		AuthForwardedHost: getEnv(envAuthForwardedHost, ""),
 		AuthForwardedURI:  getEnv(envAuthForwardedURI, workspaceWebSocketPath()),
-		AuthTimeout:       getDurationEnv(envAuthTimeout, defaultAuthTimeout),
+		AuthTimeout:       authTimeout,
 		AuthCAFile:        getEnv(envAuthCAFile, ""),
 	}
 
@@ -203,15 +207,24 @@ func (c *Config) validateAuth() error {
 		return fmt.Errorf("AUTH_FORWARDED_URI, or WORKSPACE_NAMESPACE and WORKSPACE_NAME, must give this "+
 			"workspace's path when AUTH_URL is set, got: %q", c.AuthForwardedURI)
 	}
-	if raw := os.Getenv(envAuthTimeout); raw != "" {
-		if _, err := time.ParseDuration(raw); err != nil {
-			return fmt.Errorf("%s must be a duration such as 5s, got: %q", envAuthTimeout, raw)
-		}
-	}
 	if c.AuthTimeout <= 0 {
 		return fmt.Errorf("AUTH_TIMEOUT must be positive, got: %s", c.AuthTimeout)
 	}
 	return nil
+}
+
+// parseDurationEnv reads a duration variable and returns the parse error rather
+// than the default, for a setting that must not degrade silently.
+func parseDurationEnv(key string, defaultValue time.Duration) (time.Duration, error) {
+	value := os.Getenv(key)
+	if value == "" {
+		return defaultValue, nil
+	}
+	d, err := time.ParseDuration(value)
+	if err != nil {
+		return 0, fmt.Errorf("%s must be a duration such as 5s, got: %q", key, value)
+	}
+	return d, nil
 }
 
 // workspaceWebSocketPath is this workspace's route as the aws-oidc chart defines
