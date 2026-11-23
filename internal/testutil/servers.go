@@ -54,7 +54,13 @@ func StartSSHServer(t *testing.T) string {
 		t.Fatalf("failed to create SSH server: %v", err)
 	}
 	go func() { _ = server.Serve(listener) }()
-	t.Cleanup(func() { _ = server.Shutdown(context.Background()) })
+	// A bounded drain: a session a failing test leaves open would otherwise hold
+	// the cleanup until the go test timeout.
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = server.Shutdown(ctx)
+	})
 	awaitGreeting(t, config.ListenAddr)
 	return config.ListenAddr
 }
