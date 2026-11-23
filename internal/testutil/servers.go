@@ -4,7 +4,8 @@ Distributed under the terms of the MIT license
 */
 
 // Package testutil starts the real proxy and SSH server in process for tests that
-// drive a session through both.
+// drive a session through both. Each server serves on a listener the starter bound
+// itself, so no other process can take the port between the bind and the serve.
 package testutil
 
 import (
@@ -27,8 +28,7 @@ func logger() logr.Logger {
 	return zapr.NewLogger(zapLog)
 }
 
-// loopbackListener binds a free loopback port and hands the listener to the
-// server, so no other process can take the port in between.
+// loopbackListener binds a free loopback port.
 func loopbackListener(t *testing.T) net.Listener {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
