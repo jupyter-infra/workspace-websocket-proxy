@@ -37,6 +37,7 @@ func loopbackListener(t *testing.T) net.Listener {
 	if err != nil {
 		t.Fatalf("failed to listen on loopback: %v", err)
 	}
+	t.Cleanup(func() { _ = listener.Close() })
 	return listener
 }
 
