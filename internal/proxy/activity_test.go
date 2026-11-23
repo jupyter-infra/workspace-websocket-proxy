@@ -92,6 +92,18 @@ func TestActivityEndpointReportsTheStartTimeBeforeAnySession(t *testing.T) {
 	}
 }
 
+// The operator prefixes the workspace's application base path to the idle probe
+// path, so the probe arrives under a prefix the sidecar does not know.
+func TestActivityEndpointAnswersUnderAnyBasePath(t *testing.T) {
+	ts, _, clock := startProxy(t, "127.0.0.1:1", "")
+	start := clock.now()
+	clock.advance(time.Hour)
+
+	if got := readActivity(t, ts.URL+"/workspaces/team-a/ws1"+activityPath); !got.Equal(start) {
+		t.Errorf("lastActiveTimestamp under the base path = %v, want the start time %v", got, start)
+	}
+}
+
 func TestActivityEndpointFollowsTheSession(t *testing.T) {
 	tcpAddr, cleanupTCP := startEchoTCPServer(t)
 	defer cleanupTCP()

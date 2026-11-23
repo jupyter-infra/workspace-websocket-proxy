@@ -69,9 +69,8 @@ func NewServer(config *Config, logger logr.Logger) *Server {
 	mux := http.NewServeMux()
 	mux.HandleFunc(healthPath, s.handleHealth)
 	mux.HandleFunc(targetHealthPath, s.handleTargetHealth)
-	mux.HandleFunc(activityPath, s.handleActivity)
 	mux.Handle(metricsPath, promhttp.HandlerFor(s.metrics.Registry, promhttp.HandlerOpts{}))
-	mux.HandleFunc("/", s.handleWebSocket)
+	mux.HandleFunc("/", s.handleRoot)
 
 	s.httpServer = &http.Server{
 		Addr:    config.ListenAddr,
@@ -131,6 +130,17 @@ func (s *Server) handleTargetHealth(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprintf(w, `{"status":"unreachable","target":%q,"checkedAt":%q,"error":%q}`,
 			target, result.at.UTC().Format(time.RFC3339), result.err)
 	}
+}
+
+// handleRoot serves the activity endpoint under any path prefix and relays
+// everything else. The operator prefixes the workspace's application base path to
+// its idle probe path, so the probe arrives as /<base path>/activity.
+func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
+	if strings.HasSuffix(r.URL.Path, activityPath) {
+		s.handleActivity(w, r)
+		return
+	}
+	s.handleWebSocket(w, r)
 }
 
 // handleActivity reports when a client was last connected, for the operator's idle probe.

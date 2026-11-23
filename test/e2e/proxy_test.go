@@ -102,7 +102,9 @@ var _ = Describe("WebSocket Proxy", func() {
 
 			time.Sleep(2 * time.Second)
 
-			activityURL := "http://127.0.0.1:18083/activity"
+			// The operator prefixes the workspace's base path to its probe path; read
+			// the endpoint the way the probe will.
+			activityURL := "http://127.0.0.1:18083/workspaces/e2e/ws-proxy-e2e/activity"
 			// Sessions the earlier specs closed through a killed port-forward can
 			// still be draining; start from zero so their closes cannot move the time.
 			Eventually(func() int {

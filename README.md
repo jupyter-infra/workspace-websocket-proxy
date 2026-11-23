@@ -135,7 +135,7 @@ Notes that matter when deploying:
 |------|---------|
 | `/health` | The proxy process only. Safe for a pod readiness probe. |
 | `/health/target` | Target reachability, for alerting rather than readiness, because pod readiness gates every port on the pod. |
-| `/activity` | `{"lastActiveTimestamp": <RFC 3339>}`: now while a session is open, otherwise when the last one closed, the proxy's start time before any. The operator's idle probe reads it (`responseBodyPath` `lastActiveTimestamp`, format `RFC3339`, both its defaults). |
+| `/activity` | `{"lastActiveTimestamp": <RFC 3339>}`: now while a session is open, otherwise when the last one closed, the proxy's start time before any. For the operator's idle probe: a WorkspaceTemplate points the probe at it, and the field name and format are the probe's defaults (`responseBodyPath` `lastActiveTimestamp`, `format` `RFC3339`). The endpoint also answers under any path prefix, because the operator prefixes the workspace's application base path to the probe path. |
 | `/metrics` | Prometheus metrics, including `ws_proxy_target_reachable`. |
 
 A background prober checks the target every `TARGET_HEALTH_INTERVAL` and publishes

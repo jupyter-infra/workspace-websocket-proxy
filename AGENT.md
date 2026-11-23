@@ -136,7 +136,9 @@ restarted sidecar's workspace alive for good. A session counts once its tunnel t
 the SSH server is open; a request that fails the WebSocket upgrade or whose dial to
 the target fails is not activity. The signal is connection presence, not bytes: the
 sidecar only sees ciphertext and the editor sends heartbeats while a window is
-open. jupyter-infra/jupyter-k8s#509 holds the definition and its known gaps.
+open. The endpoint answers at any path ending in `/activity`, because the operator
+prefixes the workspace's application base path to its idle probe path.
+jupyter-infra/jupyter-k8s#509 holds the definition and its known gaps.
 
 ### Artifacts
 
