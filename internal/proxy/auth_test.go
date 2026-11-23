@@ -6,6 +6,7 @@ Distributed under the terms of the MIT license
 package proxy
 
 import (
+	"context"
 	"io"
 	"net"
 	"net/http"
@@ -174,6 +175,42 @@ func TestTokenCheckRefusesBeforeTheUpgrade(t *testing.T) {
 				t.Errorf("lastActiveTimestamp = %v, want the start %v: a refused connection is not activity", got, start)
 			}
 			assertMetricPresent(t, server, `ws_proxy_connection_errors_total{reason="`+tt.wantReason+`"} 1`)
+		})
+	}
+}
+
+// The client's message stays generic; the cause the log carries is what tells a
+// middleware outage, a wrong address and a rejected token apart.
+func TestTokenCheckNamesTheCauseOfARefusal(t *testing.T) {
+	middleware := newFakeMiddleware(t)
+	tests := []struct {
+		name      string
+		authURL   string
+		token     string
+		wantCause string
+	}{
+		{name: "middleware unreachable", authURL: "http://127.0.0.1:1/bearer-auth", token: "good", wantCause: "connection refused"},
+		{name: "middleware cannot verify", authURL: middleware.server.URL, token: "review-down", wantCause: "HTTP 500: Token verification failed"},
+		{name: "invalid token", authURL: middleware.server.URL, token: "bad", wantCause: "Invalid token"},
+		{name: "missing token", authURL: middleware.server.URL, wantCause: causeMissingToken},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			check := newAuthCheck(&Config{
+				AuthURL: tt.authURL, AuthForwardedHost: forwardedHost, AuthForwardedURI: forwardedURI, AuthTimeout: time.Second,
+			})
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			if tt.token != "" {
+				req.Header.Set("Authorization", "Bearer "+tt.token)
+			}
+
+			failure := check.check(context.Background(), req)
+			if failure == nil {
+				t.Fatal("expected a refusal")
+			}
+			if !strings.Contains(failure.cause, tt.wantCause) {
+				t.Errorf("cause = %q, want it to name %q", failure.cause, tt.wantCause)
+			}
 		})
 	}
 }

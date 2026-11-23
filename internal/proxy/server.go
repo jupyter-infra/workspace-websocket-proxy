@@ -200,7 +200,8 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 				// The client left during the check; there is nothing to answer or count.
 				return
 			}
-			logger.Info("Connection refused by the token check", "status", failure.status, "reason", failure.reason)
+			logger.Info("Connection refused by the token check",
+				"status", failure.status, "reason", failure.reason, "cause", failure.cause)
 			s.metrics.ConnectionErrors.WithLabelValues(failure.reason).Inc()
 			http.Error(w, failure.message, failure.status)
 			return
