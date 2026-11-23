@@ -414,6 +414,21 @@ func TestShutdownFallsBackToCloseAfterDrainDeadline(t *testing.T) {
 	})
 }
 
+func TestListenAndServeReportsAnOccupiedAddress(t *testing.T) {
+	occupant := listenOn(t, loopbackIPv4+":0")
+
+	config := testConfig(t)
+	config.ListenAddr = occupant.Addr().String()
+	server, err := New(config, testLogger())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if err := server.ListenAndServe(); !errors.Is(err, syscall.EADDRINUSE) {
+		t.Fatalf("expected the bind failure on %s, got %v", config.ListenAddr, err)
+	}
+}
+
 func TestShutdownReturnsPromptlyWithNoConnections(t *testing.T) {
 	server, _ := startTestServer(t)
 
