@@ -24,6 +24,15 @@ const defaultTargetHealthBannerPrefix = "SSH-2.0-"
 // infrequent enough that the connections are negligible to the target.
 const defaultTargetHealthInterval = 30 * time.Second
 
+// The token check's variables; validateAuth refuses any of the others without the first.
+const (
+	envAuthURL           = "AUTH_URL"
+	envAuthForwardedHost = "AUTH_FORWARDED_HOST"
+	envAuthForwardedURI  = "AUTH_FORWARDED_URI"
+	envAuthTimeout       = "AUTH_TIMEOUT"
+	envAuthCAFile        = "AUTH_CA_FILE"
+)
+
 // defaultAuthTimeout is ample for a request inside the cluster and short enough
 // that a middleware outage fails the connection inside the client's handshake
 // timeout.
@@ -111,11 +120,11 @@ func LoadConfig() (*Config, error) {
 		TargetHealthInterval: getDurationEnv(
 			"TARGET_HEALTH_INTERVAL", defaultTargetHealthInterval),
 
-		AuthURL:           getEnv("AUTH_URL", ""),
-		AuthForwardedHost: getEnv("AUTH_FORWARDED_HOST", ""),
-		AuthForwardedURI:  getEnv("AUTH_FORWARDED_URI", workspaceWebSocketPath()),
-		AuthTimeout:       getDurationEnv("AUTH_TIMEOUT", defaultAuthTimeout),
-		AuthCAFile:        getEnv("AUTH_CA_FILE", ""),
+		AuthURL:           getEnv(envAuthURL, ""),
+		AuthForwardedHost: getEnv(envAuthForwardedHost, ""),
+		AuthForwardedURI:  getEnv(envAuthForwardedURI, workspaceWebSocketPath()),
+		AuthTimeout:       getDurationEnv(envAuthTimeout, defaultAuthTimeout),
+		AuthCAFile:        getEnv(envAuthCAFile, ""),
 	}
 
 	if config.TargetPort < 1 || config.TargetPort > 65535 {
@@ -146,7 +155,7 @@ func LoadConfig() (*Config, error) {
 	if config.AuthURL != "" && config.AuthCAFile != "" {
 		pool, err := loadCertPool(config.AuthCAFile)
 		if err != nil {
-			return nil, fmt.Errorf("AUTH_CA_FILE: %w", err)
+			return nil, fmt.Errorf("%s: %w", envAuthCAFile, err)
 		}
 		config.AuthRootCAs = pool
 	}
@@ -167,9 +176,16 @@ func loadCertPool(path string) (*x509.CertPool, error) {
 	return pool, nil
 }
 
-// validateAuth checks the token check's settings once an address is given.
+// validateAuth checks the token check's settings once an address is given, and
+// refuses any of them without the address, so a misnamed AUTH_URL cannot leave the
+// check off unnoticed.
 func (c *Config) validateAuth() error {
 	if c.AuthURL == "" {
+		for _, key := range []string{envAuthForwardedHost, envAuthForwardedURI, envAuthTimeout, envAuthCAFile} {
+			if os.Getenv(key) != "" {
+				return fmt.Errorf("%s is set but %s is not, so the token check would stay off", key, envAuthURL)
+			}
+		}
 		return nil
 	}
 	u, err := url.Parse(c.AuthURL)

@@ -97,7 +97,7 @@ The binary is statically linked, so it runs on any Linux base image.
 | `READ_LIMIT` | `65536` | Maximum inbound message size |
 | `TARGET_HEALTH_BANNER_PREFIX` | `SSH-2.0-` | Greeting the target health probe expects. Empty disables the check. |
 | `TARGET_HEALTH_INTERVAL` | `30s` | How often the background prober checks the target |
-| `AUTH_URL` | unset | The auth middleware's `/bearer-auth` address (jupyter-k8s v0.3.0 or later, which reads the token from the `Authorization` header). Set, every connection's token is checked there before any byte is relayed: a 401 or 403 from the middleware is passed to the client, any other answer, a redirect included, refuses with 503. Unset, the ingress is the only check. |
+| `AUTH_URL` | unset | The auth middleware's `/bearer-auth` address (jupyter-k8s v0.3.0 or later, which reads the token from the `Authorization` header). Set, every connection's token is checked there before any byte is relayed: a 401 or 403 from the middleware is passed to the client, any other answer, a redirect included, refuses with 503. Unset, the ingress is the only check, and any other `AUTH_*` variable refuses to start, so a misnamed `AUTH_URL` cannot leave the check off unnoticed. |
 | `AUTH_FORWARDED_HOST` | | The ingress host the token was issued for. Required with `AUTH_URL`. |
 | `WORKSPACE_NAMESPACE` / `WORKSPACE_NAME` | | This workspace, from the pod's downward API (`metadata.namespace` and the `workspace.jupyter.org/workspace-name` label). They form the path the token must match, `/workspaces/<namespace>/<name>/ssh-ws`. |
 | `AUTH_FORWARDED_URI` | derived | That path, for a deployment whose route differs from the aws-oidc chart's |

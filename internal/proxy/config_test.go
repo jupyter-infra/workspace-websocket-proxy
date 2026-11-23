@@ -144,6 +144,19 @@ func TestConfigLoadsTheTokenCheckCA(t *testing.T) {
 	})
 }
 
+func TestConfigRefusesATokenCheckSettingWithoutAnAddress(t *testing.T) {
+	clearTokenCheckEnv(t)
+	for _, key := range []string{"AUTH_FORWARDED_HOST", "AUTH_FORWARDED_URI", "AUTH_TIMEOUT", "AUTH_CA_FILE"} {
+		t.Run(key, func(t *testing.T) {
+			t.Setenv(key, "x")
+			_, err := LoadConfig()
+			if err == nil || !strings.Contains(err.Error(), key) || !strings.Contains(err.Error(), "AUTH_URL") {
+				t.Errorf("error = %v, want it to name %s and AUTH_URL", err, key)
+			}
+		})
+	}
+}
+
 func TestConfigRejectsAnIncompleteTokenCheck(t *testing.T) {
 	clearTokenCheckEnv(t)
 	tests := []struct {
