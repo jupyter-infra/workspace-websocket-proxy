@@ -21,6 +21,7 @@ const authFailureBodyLimit = 256
 const (
 	reasonUnauthorized     = "unauthorized"
 	reasonAuthUnavailable  = "auth_unavailable"
+	reasonChecksAtCap      = "auth_checks_at_cap"
 	reasonCapacityExceeded = "capacity_exceeded"
 )
 
@@ -108,7 +109,7 @@ func (a *authCheck) check(ctx context.Context, r *http.Request) *authFailure {
 		defer func() { <-a.inFlight }()
 	default:
 		return &authFailure{
-			status: http.StatusTooManyRequests, reason: reasonCapacityExceeded,
+			status: http.StatusTooManyRequests, reason: reasonChecksAtCap,
 			message: messageChecksAtCap, cause: causeChecksAtCap,
 		}
 	}

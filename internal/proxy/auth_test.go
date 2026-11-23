@@ -390,7 +390,7 @@ func TestTokenCheckCapsTheChecksInFlight(t *testing.T) {
 	if got := resp.Header.Get("Retry-After"); got != capacityRetryAfterSeconds {
 		t.Errorf("Retry-After = %q, want %q", got, capacityRetryAfterSeconds)
 	}
-	assertMetricPresent(t, server, `ws_proxy_connection_errors_total{reason="capacity_exceeded"} 1`)
+	assertMetricPresent(t, server, `ws_proxy_connection_errors_total{reason="auth_checks_at_cap"} 1`)
 
 	close(release)
 	for i := 0; i < 2; i++ {
