@@ -10,18 +10,12 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/gorilla/websocket"
-)
-
-const (
-	forwardedHost = "hub.example.test"
-	forwardedURI  = "/workspaces/team-a/ws1/ssh-ws"
 )
 
 // fakeMiddleware answers like the auth middleware's /bearer-auth: by token,
@@ -62,31 +56,6 @@ func (f *fakeMiddleware) lastHeaders() (int, http.Header) {
 	return f.calls, f.last
 }
 
-// checkedServer starts the proxy in front of targetAddr with the token check
-// pointed at authURL and a hand-advanced clock.
-func checkedServer(t *testing.T, targetAddr, authURL string) (*httptest.Server, *Server, *fakeClock) {
-	t.Helper()
-	_, portStr, _ := net.SplitHostPort(targetAddr)
-	port, _ := strconv.Atoi(portStr)
-	config := testConfig()
-	config.TargetPort = port
-	config.AuthURL = authURL
-	config.AuthForwardedHost = forwardedHost
-	config.AuthForwardedURI = forwardedURI
-	config.AuthTimeout = time.Second
-
-	server := NewServer(config, testLogger())
-	clock := newFakeClock()
-	server.activity = newActivityTracker(clock.now)
-	ts := httptest.NewServer(server.httpServer.Handler)
-	t.Cleanup(ts.Close)
-	return ts, server, clock
-}
-
-func wsURL(ts *httptest.Server, path string) string {
-	return "ws" + strings.TrimPrefix(ts.URL, "http") + path
-}
-
 func TestTokenCheckIsOffWithoutAMiddlewareAddress(t *testing.T) {
 	if newAuthCheck(testConfig()) != nil {
 		t.Error("a config without AUTH_URL must not check tokens")
@@ -97,21 +66,12 @@ func TestTokenCheckAsksTheMiddlewareForThisWorkspace(t *testing.T) {
 	tcpAddr, cleanupTCP := startEchoTCPServer(t)
 	defer cleanupTCP()
 	middleware := newFakeMiddleware(t)
-	ts, _, _ := checkedServer(t, tcpAddr, middleware.server.URL)
+	ts, _, _ := startProxy(t, tcpAddr, middleware.server.URL)
 
-	// The client names another workspace's path; the check must not repeat it.
+	// The client names another workspace's path.
 	header := http.Header{"Authorization": {"Bearer good"}}
-	ws, _, err := websocket.DefaultDialer.Dial(wsURL(ts, "/workspaces/team-b/ws9/ssh-ws"), header)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ws.Close()
-	if err := ws.WriteMessage(websocket.BinaryMessage, []byte("ping")); err != nil {
-		t.Fatal(err)
-	}
-	if _, got, err := ws.ReadMessage(); err != nil || string(got) != "ping" {
-		t.Fatalf("echo = %q, %v", got, err)
-	}
+	ws := dialWebSocket(t, ts, "/workspaces/team-b/ws9/ssh-ws", header)
+	echoFrame(t, ws)
 
 	calls, seen := middleware.lastHeaders()
 	if calls != 1 {
@@ -130,13 +90,9 @@ func TestTokenCheckReadsTheTokenFromTheQuery(t *testing.T) {
 	tcpAddr, cleanupTCP := startEchoTCPServer(t)
 	defer cleanupTCP()
 	middleware := newFakeMiddleware(t)
-	ts, _, _ := checkedServer(t, tcpAddr, middleware.server.URL)
+	ts, _, _ := startProxy(t, tcpAddr, middleware.server.URL)
 
-	ws, _, err := websocket.DefaultDialer.Dial(wsURL(ts, "/?token=good"), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ws.Close()
+	dialWebSocket(t, ts, "/?token=good", nil)
 
 	if _, seen := middleware.lastHeaders(); seen.Get("Authorization") != "Bearer good" {
 		t.Errorf("the middleware saw Authorization %q, want the query token as a bearer header",
@@ -181,7 +137,7 @@ func TestTokenCheckRefusesBeforeTheUpgrade(t *testing.T) {
 			tcpAddr, cleanupTCP := startEchoTCPServer(t)
 			defer cleanupTCP()
 			middleware := newFakeMiddleware(t)
-			ts, server, clock := checkedServer(t, tcpAddr, middleware.server.URL)
+			ts, server, clock := startProxy(t, tcpAddr, middleware.server.URL)
 			start := clock.now()
 			clock.advance(time.Minute)
 
@@ -200,7 +156,7 @@ func TestTokenCheckRefusesBeforeTheUpgrade(t *testing.T) {
 			if calls, _ := middleware.lastHeaders(); calls != tt.wantCalls {
 				t.Errorf("middleware called %d times, want %d", calls, tt.wantCalls)
 			}
-			if got := readActivity(t, ts.URL); !got.Equal(start) {
+			if got := readActivity(t, ts.URL+activityPath); !got.Equal(start) {
 				t.Errorf("lastActiveTimestamp = %v, want the start %v: a refused connection is not activity", got, start)
 			}
 			assertMetricPresent(t, server, `ws_proxy_connection_errors_total{reason="`+tt.wantReason+`"} 1`)
@@ -214,7 +170,7 @@ func TestTokenCheckDoesNotFollowARedirect(t *testing.T) {
 	middleware := newFakeMiddleware(t)
 	redirecting := httptest.NewServer(http.RedirectHandler(middleware.server.URL, http.StatusFound))
 	defer redirecting.Close()
-	ts, server, _ := checkedServer(t, tcpAddr, redirecting.URL)
+	ts, server, _ := startProxy(t, tcpAddr, redirecting.URL)
 
 	header := http.Header{"Authorization": {"Bearer good"}}
 	ws, resp, err := websocket.DefaultDialer.Dial(wsURL(ts, "/"), header)
@@ -248,7 +204,7 @@ func TestTokenCheckIgnoresAClientThatLeftDuringTheCheck(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer slow.Close()
-	ts, server, _ := checkedServer(t, tcpAddr, slow.URL)
+	ts, server, _ := startProxy(t, tcpAddr, slow.URL)
 
 	// A raw client sends the upgrade request and hangs up while the check is in flight.
 	conn, err := net.Dial("tcp", ts.Listener.Addr().String())
@@ -280,7 +236,7 @@ func TestTokenCheckIgnoresAClientThatLeftDuringTheCheck(t *testing.T) {
 func TestTokenCheckRefusesWhenTheMiddlewareIsUnreachable(t *testing.T) {
 	tcpAddr, cleanupTCP := startEchoTCPServer(t)
 	defer cleanupTCP()
-	ts, _, _ := checkedServer(t, tcpAddr, "http://127.0.0.1:1/bearer-auth")
+	ts, _, _ := startProxy(t, tcpAddr, "http://127.0.0.1:1/bearer-auth")
 
 	header := http.Header{"Authorization": {"Bearer good"}}
 	ws, resp, err := websocket.DefaultDialer.Dial(wsURL(ts, "/"), header)

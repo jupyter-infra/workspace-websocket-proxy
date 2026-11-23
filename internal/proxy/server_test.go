@@ -380,12 +380,7 @@ func TestTargetProberToleratesNonPositiveInterval(t *testing.T) {
 func newServerForTarget(t *testing.T, addr, bannerPrefix string) *Server {
 	t.Helper()
 
-	_, portStr, _ := net.SplitHostPort(addr)
-	port, _ := strconv.Atoi(portStr)
-
-	config := testConfig()
-	config.TargetHost = "127.0.0.1"
-	config.TargetPort = port
+	config := targetConfig(t, addr)
 	config.TargetHealthBannerPrefix = bannerPrefix
 
 	return NewServer(config, testLogger())
