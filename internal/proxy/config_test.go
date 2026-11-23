@@ -173,6 +173,13 @@ func TestConfigRejectsAnIncompleteTokenCheck(t *testing.T) {
 			wantErr: "AUTH_FORWARDED_URI",
 		},
 		{
+			name: "unparseable timeout",
+			env: map[string]string{
+				"AUTH_FORWARDED_HOST": "hub.example.test", "AUTH_FORWARDED_URI": "/workspaces/a/b/ssh-ws", "AUTH_TIMEOUT": "five",
+			},
+			wantErr: "AUTH_TIMEOUT",
+		},
+		{
 			name: "zero timeout",
 			env: map[string]string{
 				"AUTH_FORWARDED_HOST": "hub.example.test", "AUTH_FORWARDED_URI": "/workspaces/a/b/ssh-ws", "AUTH_TIMEOUT": "0s",

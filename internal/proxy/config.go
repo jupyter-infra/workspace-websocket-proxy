@@ -203,6 +203,11 @@ func (c *Config) validateAuth() error {
 		return fmt.Errorf("AUTH_FORWARDED_URI, or WORKSPACE_NAMESPACE and WORKSPACE_NAME, must give this "+
 			"workspace's path when AUTH_URL is set, got: %q", c.AuthForwardedURI)
 	}
+	if raw := os.Getenv(envAuthTimeout); raw != "" {
+		if _, err := time.ParseDuration(raw); err != nil {
+			return fmt.Errorf("%s must be a duration such as 5s, got: %q", envAuthTimeout, raw)
+		}
+	}
 	if c.AuthTimeout <= 0 {
 		return fmt.Errorf("AUTH_TIMEOUT must be positive, got: %s", c.AuthTimeout)
 	}
