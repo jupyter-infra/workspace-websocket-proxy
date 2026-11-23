@@ -214,9 +214,10 @@ func TestTokenCheckNamesTheCauseOfARefusal(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			check := newAuthCheck(&Config{
-				AuthURL: tt.authURL, AuthForwardedHost: forwardedHost, AuthForwardedURI: forwardedURI, AuthTimeout: time.Second,
-			})
+			config := testConfig()
+			config.AuthURL, config.AuthForwardedHost, config.AuthForwardedURI = tt.authURL, forwardedHost, forwardedURI
+			config.AuthTimeout = time.Second
+			check := newAuthCheck(config)
 			req := httptest.NewRequest(http.MethodGet, "/", nil)
 			if tt.token != "" {
 				req.Header.Set("Authorization", "Bearer "+tt.token)
@@ -342,6 +343,63 @@ func TestTokenCheckRefusesAMiddlewareCertificateItCannotVerify(t *testing.T) {
 	if calls, _ := middleware.lastHeaders(); calls != 0 {
 		t.Errorf("the middleware answered %d calls over a connection the sidecar should not have completed", calls)
 	}
+}
+
+// Checks in flight are capped at the connection cap, so a flood of attempts on the
+// sidecar's port cannot fan out to the middleware without bound.
+func TestTokenCheckCapsTheChecksInFlight(t *testing.T) {
+	tcpAddr, cleanupTCP := startEchoTCPServer(t)
+	defer cleanupTCP()
+	started := make(chan struct{}, 2)
+	release := make(chan struct{})
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		started <- struct{}{}
+		<-release
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer slow.Close()
+	ts, server, _ := startProxy(t, tcpAddr, slow.URL, func(c *Config) { c.MaxConnections = 2 })
+	header := http.Header{"Authorization": {"Bearer good"}}
+
+	dialed := make(chan error, 2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			ws, _, err := websocket.DefaultDialer.Dial(wsURL(ts, "/"), header)
+			if err == nil {
+				_ = ws.Close()
+			}
+			dialed <- err
+		}()
+	}
+	for i := 0; i < 2; i++ {
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the checks never reached the middleware")
+		}
+	}
+
+	ws, resp, err := websocket.DefaultDialer.Dial(wsURL(ts, "/"), header)
+	if err == nil {
+		_ = ws.Close()
+		t.Fatal("a third attempt was checked beyond the cap")
+	}
+	if resp == nil || resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("response = %v, want 429 while two checks are in flight", resp)
+	}
+	if got := resp.Header.Get("Retry-After"); got != capacityRetryAfterSeconds {
+		t.Errorf("Retry-After = %q, want %q", got, capacityRetryAfterSeconds)
+	}
+	assertMetricPresent(t, server, `ws_proxy_connection_errors_total{reason="capacity_exceeded"} 1`)
+
+	close(release)
+	for i := 0; i < 2; i++ {
+		if err := <-dialed; err != nil {
+			t.Errorf("an attempt within the cap was refused: %v", err)
+		}
+	}
+	waitFor(t, func() bool { return activeConnections(t, ts.URL) == 0 })
+	echoFrame(t, dialWebSocket(t, ts, "/", header))
 }
 
 func TestTokenCheckRefusesWhenTheMiddlewareIsUnreachable(t *testing.T) {

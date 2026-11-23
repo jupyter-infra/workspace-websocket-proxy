@@ -105,7 +105,9 @@ without an `Authorization` header, from the `token` query parameter, with this
 workspace's path as `X-Forwarded-Uri` before the upgrade. A 401 or 403 is passed
 through; any other answer, a redirect or no answer included, is 503; a header with
 another scheme or a token outside the bearer token alphabet is refused without a
-call. The path and host come from configuration, never from the request: a token is
+call, and checks in flight are capped at `MAX_CONNECTIONS`, so attempts on the
+sidecar's port cannot fan out to the middleware without bound. The path and host
+come from configuration, never from the request: a token is
 bound to one workspace's path, and a client able to name the path could present a
 token for a workspace of its own. `AUTH_CA_FILE` carries the CA of a middleware
 serving TLS from a private one, which the aws-oidc chart does by default. Without

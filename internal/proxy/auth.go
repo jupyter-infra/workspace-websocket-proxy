@@ -17,10 +17,11 @@ import (
 // authFailureBodyLimit bounds how much of the middleware's answer reaches the client.
 const authFailureBodyLimit = 256
 
-// Reasons on the connection error metric for a refused token check.
+// Reasons on the connection error metric for a refused connection.
 const (
-	reasonUnauthorized    = "unauthorized"
-	reasonAuthUnavailable = "auth_unavailable"
+	reasonUnauthorized     = "unauthorized"
+	reasonAuthUnavailable  = "auth_unavailable"
+	reasonCapacityExceeded = "capacity_exceeded"
 )
 
 // Refusals answered before the middleware is asked: the client's message and the
@@ -30,6 +31,8 @@ const (
 	causeMissingToken     = "no token"
 	messageMalformedToken = "Malformed connection token"
 	causeMalformedToken   = "token has bytes outside the bearer token alphabet"
+	messageChecksAtCap    = "Too many connection attempts"
+	causeChecksAtCap      = "token checks in flight at the connection cap"
 )
 
 // authCheck asks the auth middleware whether a connection's token is valid for
@@ -42,6 +45,9 @@ type authCheck struct {
 	forwardedHost string
 	forwardedURI  string
 	client        *http.Client
+	// inFlight caps concurrent checks at the connection cap, so attempts on the
+	// sidecar's port cannot fan out to the middleware without bound.
+	inFlight chan struct{}
 }
 
 // newAuthCheck returns nil when no middleware address is configured.
@@ -60,6 +66,7 @@ func newAuthCheck(config *Config) *authCheck {
 		url:           config.AuthURL,
 		forwardedHost: config.AuthForwardedHost,
 		forwardedURI:  config.AuthForwardedURI,
+		inFlight:      make(chan struct{}, config.MaxConnections),
 		client: &http.Client{
 			Timeout:   config.AuthTimeout,
 			Transport: transport,
@@ -94,6 +101,15 @@ func (a *authCheck) check(ctx context.Context, r *http.Request) *authFailure {
 		return &authFailure{
 			status: http.StatusUnauthorized, reason: reasonUnauthorized,
 			message: messageMalformedToken, cause: causeMalformedToken,
+		}
+	}
+	select {
+	case a.inFlight <- struct{}{}:
+		defer func() { <-a.inFlight }()
+	default:
+		return &authFailure{
+			status: http.StatusTooManyRequests, reason: reasonCapacityExceeded,
+			message: messageChecksAtCap, cause: causeChecksAtCap,
 		}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.url, nil)

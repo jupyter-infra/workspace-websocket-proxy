@@ -204,6 +204,9 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 			logger.Info("Connection refused by the token check",
 				"status", failure.status, "reason", failure.reason, "cause", failure.cause)
 			s.metrics.ConnectionErrors.WithLabelValues(failure.reason).Inc()
+			if failure.status == http.StatusTooManyRequests {
+				w.Header().Set("Retry-After", capacityRetryAfterSeconds)
+			}
 			http.Error(w, failure.message, failure.status)
 			return
 		}
@@ -213,7 +216,7 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		logger.Info("Connection rejected: at capacity",
 			"active", s.sessionManager.ActiveCount(),
 			"max", s.config.MaxConnections)
-		s.metrics.ConnectionErrors.WithLabelValues("capacity_exceeded").Inc()
+		s.metrics.ConnectionErrors.WithLabelValues(reasonCapacityExceeded).Inc()
 		w.Header().Set("Retry-After", capacityRetryAfterSeconds)
 		http.Error(w, "Too many concurrent connections", http.StatusTooManyRequests)
 		return
