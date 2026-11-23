@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -399,6 +400,40 @@ func TestTokenCheckCapsTheChecksInFlight(t *testing.T) {
 		}
 	}
 	waitFor(t, func() bool { return activeConnections(t, ts.URL) == 0 })
+	echoFrame(t, dialWebSocket(t, ts, "/", header))
+}
+
+// A middleware that accepts the request and never answers is refused at
+// AUTH_TIMEOUT, and the slot its check held is released.
+func TestTokenCheckTimesOutASilentMiddleware(t *testing.T) {
+	tcpAddr, cleanupTCP := startEchoTCPServer(t)
+	defer cleanupTCP()
+	var answers atomic.Bool
+	middleware := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if answers.Load() {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		<-r.Context().Done()
+	}))
+	defer middleware.Close()
+	ts, server, _ := startProxy(t, tcpAddr, middleware.URL, func(c *Config) {
+		c.AuthTimeout = 100 * time.Millisecond
+		c.MaxConnections = 1
+	})
+	header := http.Header{"Authorization": {"Bearer good"}}
+
+	ws, resp, err := websocket.DefaultDialer.Dial(wsURL(ts, "/"), header)
+	if err == nil {
+		_ = ws.Close()
+		t.Fatal("the connection was relayed without an answer from the middleware")
+	}
+	if resp == nil || resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("response = %v, want 503 after the check timed out", resp)
+	}
+	assertMetricPresent(t, server, `ws_proxy_connection_errors_total{reason="auth_unavailable"} 1`)
+
+	answers.Store(true)
 	echoFrame(t, dialWebSocket(t, ts, "/", header))
 }
 
