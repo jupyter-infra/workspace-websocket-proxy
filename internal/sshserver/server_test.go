@@ -64,7 +64,7 @@ func TestNewAllowsNonLoopbackBindWithOverride(t *testing.T) {
 // Serve is handed a listener the configuration never saw, so the loopback rule
 // has to hold on the listener itself.
 func TestServeRefusesANonLoopbackListener(t *testing.T) {
-	listener := listenOn(t, bindAnyIPv4+":0")
+	listener, _ := wildcardListener(t)
 
 	server, err := New(testConfig(t), testLogger())
 	if err != nil {
@@ -89,7 +89,7 @@ func TestServeRefusesANonLoopbackListener(t *testing.T) {
 }
 
 func TestServeAcceptsANonLoopbackListenerWithOverride(t *testing.T) {
-	listener := listenOn(t, bindAnyIPv4+":0")
+	listener, loopbackAddr := wildcardListener(t)
 
 	config := testConfig(t)
 	config.AllowNonLoopback = true
@@ -101,8 +101,7 @@ func TestServeAcceptsANonLoopbackListenerWithOverride(t *testing.T) {
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(func() { _ = server.ssh.Close() })
 
-	_, port, _ := net.SplitHostPort(listener.Addr().String())
-	client := dialTestClient(t, net.JoinHostPort(loopbackIPv4, port))
+	client := dialTestClient(t, loopbackAddr)
 	_ = client.Close()
 }
 
@@ -115,6 +114,27 @@ func listenOn(t *testing.T, addr string) net.Listener {
 	}
 	t.Cleanup(func() { _ = listener.Close() })
 	return listener
+}
+
+// reportedAddr is a listener that reports an address other than the one it is
+// bound to.
+type reportedAddr struct {
+	net.Listener
+	addr net.Addr
+}
+
+func (l reportedAddr) Addr() net.Addr { return l.addr }
+
+// wildcardListener is a loopback listener that reports the IPv4 wildcard address,
+// so the loopback rule is exercised without binding every interface. It returns the
+// listener and the loopback address a client reaches it on.
+func wildcardListener(t *testing.T) (net.Listener, string) {
+	t.Helper()
+
+	inner := listenOn(t, loopbackIPv4+":0")
+	port := inner.Addr().(*net.TCPAddr).Port
+	wildcard := &net.TCPAddr{IP: net.IPv4zero, Port: port}
+	return reportedAddr{Listener: inner, addr: wildcard}, inner.Addr().String()
 }
 
 func TestNewRegistersReversePortForwardingCallback(t *testing.T) {
