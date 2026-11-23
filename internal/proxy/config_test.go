@@ -177,6 +177,22 @@ func TestConfigRejectsAnIncompleteTokenCheck(t *testing.T) {
 			wantErr: "AUTH_FORWARDED_URI",
 		},
 		{
+			name: "wrong route",
+			env: map[string]string{
+				"AUTH_URL": "http://authmiddleware:8080/health", "AUTH_FORWARDED_HOST": "hub.example.test",
+				"AUTH_FORWARDED_URI": "/workspaces/a/b/ssh-ws",
+			},
+			wantErr: "AUTH_URL",
+		},
+		{
+			name: "CA file on a plaintext address",
+			env: map[string]string{
+				"AUTH_FORWARDED_HOST": "hub.example.test", "AUTH_FORWARDED_URI": "/workspaces/a/b/ssh-ws",
+				"AUTH_CA_FILE": "/etc/ws-proxy/ca.crt",
+			},
+			wantErr: "AUTH_CA_FILE",
+		},
+		{
 			name: "unparseable timeout",
 			env: map[string]string{
 				"AUTH_FORWARDED_HOST": "hub.example.test", "AUTH_FORWARDED_URI": "/workspaces/a/b/ssh-ws", "AUTH_TIMEOUT": "five",

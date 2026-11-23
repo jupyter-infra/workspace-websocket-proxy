@@ -200,6 +200,14 @@ func (c *Config) validateAuth() error {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return fmt.Errorf("AUTH_URL must be an http or https URL, got: %q", c.AuthURL)
 	}
+	// The middleware serves /health on the same listener, and a 200 from any other
+	// route would pass every connection.
+	if !strings.HasSuffix(u.Path, "/bearer-auth") {
+		return fmt.Errorf("%s must name the middleware's /bearer-auth route, got path: %q", envAuthURL, u.Path)
+	}
+	if c.AuthCAFile != "" && u.Scheme != "https" {
+		return fmt.Errorf("%s is set but %s is not https, so it would have no effect", envAuthCAFile, envAuthURL)
+	}
 	if c.AuthForwardedHost == "" {
 		return errors.New("AUTH_FORWARDED_HOST is required when AUTH_URL is set")
 	}

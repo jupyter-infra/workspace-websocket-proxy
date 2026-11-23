@@ -110,9 +110,12 @@ sidecar's port cannot fan out to the middleware without bound. The path and host
 come from configuration, never from the request: a token is
 bound to one workspace's path, and a client able to name the path could present a
 token for a workspace of its own. `AUTH_CA_FILE` carries the CA of a middleware
-serving TLS from a private one, which the aws-oidc chart does by default. Without
-`AUTH_URL` the sidecar relays as before, which is what keeps existing deployments
-unchanged until the chart turns the check on.
+serving TLS from a private one, which the aws-oidc chart does by default. `AUTH_URL`
+must name the `/bearer-auth` route: the middleware serves `/health` on the same
+listener, and a 200 from it would pass every connection. `fakeMiddleware` in the
+tests mirrors `handleBearerAuth` in jupyter-k8s, so a change there is a change here.
+Without `AUTH_URL` the sidecar relays as before, which is what keeps existing
+deployments unchanged until the chart turns the check on.
 
 ### Health endpoints
 
