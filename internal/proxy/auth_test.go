@@ -40,6 +40,8 @@ func newFakeMiddleware(t *testing.T) *fakeMiddleware {
 			w.WriteHeader(http.StatusOK)
 		case "other-workspace":
 			http.Error(w, "Token path mismatch", http.StatusForbidden)
+		case "no-content":
+			w.WriteHeader(http.StatusNoContent)
 		case "review-down":
 			http.Error(w, "Token verification failed", http.StatusInternalServerError)
 		default:
@@ -130,6 +132,16 @@ func TestTokenCheckRefusesBeforeTheUpgrade(t *testing.T) {
 			name: "middleware cannot verify", header: http.Header{"Authorization": {"Bearer review-down"}}, path: "/",
 			wantStatus: http.StatusServiceUnavailable, wantBody: "Token check failed (HTTP 500)", wantCalls: 1,
 			wantReason: "auth_unavailable",
+		},
+		{
+			name: "middleware answers 204", header: http.Header{"Authorization": {"Bearer no-content"}}, path: "/",
+			wantStatus: http.StatusServiceUnavailable, wantBody: "Token check failed (HTTP 204)", wantCalls: 1,
+			wantReason: "auth_unavailable",
+		},
+		{
+			name: "a non-bearer header wins over the query", header: http.Header{"Authorization": {"Basic Zm9v"}},
+			path: "/?token=good", wantStatus: http.StatusUnauthorized, wantBody: messageMissingToken, wantCalls: 0,
+			wantReason: "unauthorized",
 		},
 	}
 	for _, tt := range tests {
