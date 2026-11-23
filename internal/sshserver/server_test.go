@@ -236,12 +236,10 @@ func startTestServer(t *testing.T) (*Server, string) {
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(func() { _ = server.ssh.Close() })
 
-	// Serve registers its listener asynchronously, and the socket is already
-	// bound, so dialing proves nothing on its own: the kernel would accept from
-	// the backlog regardless. A completed handshake is what shows Serve has
-	// reached its accept loop. Without this, a Shutdown can run first and find no
-	// listener to close, and the library then clears its done channel when the
-	// listener finally registers, leaving Serve blocked in Accept.
+	// A handshake shows Serve has reached its accept loop; a bare dial would not,
+	// since the kernel accepts from the backlog of the bound socket. gliderlabs
+	// registers the listener inside Serve, and a Shutdown that runs first either
+	// returns without closing the listener or blocks on it forever.
 	warmup := dialTestClient(t, config.ListenAddr)
 	_ = warmup.Close()
 

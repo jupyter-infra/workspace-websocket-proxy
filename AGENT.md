@@ -194,8 +194,8 @@ binaries. It adapts the WebSocket to a `net.Conn` and hands it to an SSH client,
 same way a `ProxyCommand` does.
 
 The two servers come from `internal/testutil`, which binds each listener itself and
-hands it to `Serve`, so no other process can take the port between the reservation
-and the bind.
+hands it to `Serve`, so the port is never free for another process between being
+chosen and being served on.
 
 ### End-to-End Testing
 

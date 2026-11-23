@@ -4,8 +4,9 @@ Distributed under the terms of the MIT license
 */
 
 // Package testutil starts the real proxy and SSH server in process for tests that
-// drive a session through both. Each server serves on a listener the starter bound
-// itself, so no other process can take the port between the bind and the serve.
+// drive a session through both. Each helper binds the listener its server serves on,
+// so the port is never free for another process between being chosen and being
+// served on.
 package testutil
 
 import (
@@ -66,8 +67,9 @@ func StartSSHServer(t *testing.T) string {
 }
 
 // awaitGreeting reads the SSH server's version line, which it writes only once
-// Serve has accepted. gliderlabs registers the listener inside Serve and a Shutdown
-// that runs first is lost, leaving Serve blocked in Accept.
+// Serve has accepted. gliderlabs registers the listener inside Serve, and a Shutdown
+// that runs first either returns without closing the listener or blocks on it
+// forever.
 func awaitGreeting(t *testing.T, addr string) {
 	t.Helper()
 	conn, err := net.DialTimeout("tcp", addr, 5*time.Second)
