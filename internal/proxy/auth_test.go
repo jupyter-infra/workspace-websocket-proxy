@@ -59,9 +59,11 @@ func (f *fakeMiddleware) lastHeaders() (int, http.Header) {
 }
 
 func TestTokenCheckIsOffWithoutAMiddlewareAddress(t *testing.T) {
-	if newAuthCheck(testConfig()) != nil {
-		t.Error("a config without AUTH_URL must not check tokens")
-	}
+	tcpAddr, cleanupTCP := startEchoTCPServer(t)
+	defer cleanupTCP()
+	ts, _, _ := startProxy(t, tcpAddr, "")
+
+	echoFrame(t, dialWebSocket(t, ts, "/", nil))
 }
 
 func TestTokenCheckAsksTheMiddlewareForThisWorkspace(t *testing.T) {
