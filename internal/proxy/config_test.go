@@ -253,6 +253,18 @@ func TestConfigInvalidPort(t *testing.T) {
 	}
 }
 
+func TestConfigRejectsANonPositiveConnectionCap(t *testing.T) {
+	clearTokenCheckEnv(t)
+	for _, value := range []string{"0", "-1"} {
+		t.Run(value, func(t *testing.T) {
+			t.Setenv("MAX_CONNECTIONS", value)
+			if _, err := LoadConfig(); err == nil || !strings.Contains(err.Error(), "MAX_CONNECTIONS") {
+				t.Errorf("error = %v, want it to name MAX_CONNECTIONS", err)
+			}
+		})
+	}
+}
+
 func TestConfigPingIntervalExceedsTimeout(t *testing.T) {
 	t.Setenv("PING_INTERVAL", "60s")
 	t.Setenv("PING_TIMEOUT", "30s")
