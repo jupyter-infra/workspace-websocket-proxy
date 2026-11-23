@@ -203,21 +203,17 @@ func TestAllowReverseForwardRejectsWildcardBind(t *testing.T) {
 func startTestServer(t *testing.T) (*Server, string) {
 	t.Helper()
 
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("failed to reserve a port: %v", err)
-	}
+	listener := listenOn(t, loopbackIPv4+":0")
 
 	config := testConfig(t)
 	config.ListenAddr = listener.Addr().String()
 
 	server, err := New(config, testLogger())
 	if err != nil {
-		_ = listener.Close()
 		t.Fatalf("failed to create the server: %v", err)
 	}
 
-	go func() { _ = server.ssh.Serve(listener) }()
+	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(func() { _ = server.ssh.Close() })
 
 	// Serve registers its listener asynchronously, and the socket is already
