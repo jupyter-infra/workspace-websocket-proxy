@@ -158,8 +158,6 @@ func (c *Config) validate() error {
 	return nil
 }
 
-// nonLoopbackError is the refusal validate and Serve share for an address that
-// would expose the unauthenticated server beyond the pod.
 func nonLoopbackError(addr string) error {
 	return fmt.Errorf(
 		"refusing to listen on %q: this server performs no SSH authentication and "+
@@ -243,7 +241,8 @@ func isLoopback(host string) bool {
 	return ip.IsLoopback()
 }
 
-// isLoopbackAddr applies isLoopback to a bound address.
+// isLoopbackAddr reports whether a bound address is on loopback. An address that
+// is not host:port, a unix socket's path for one, is not.
 func isLoopbackAddr(addr net.Addr) bool {
 	host, _, err := net.SplitHostPort(addr.String())
 	return err == nil && isLoopback(host)

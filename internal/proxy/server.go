@@ -81,7 +81,8 @@ func (s *Server) ListenAndServe() error {
 	return s.Serve(listener)
 }
 
-// Serve starts the target prober and serves HTTP on listener.
+// Serve starts the target prober and serves HTTP on listener, which it owns from
+// here and closes when it returns.
 func (s *Server) Serve(listener net.Listener) error {
 	s.logger.Info("Starting WebSocket proxy",
 		"addr", listener.Addr().String(),

@@ -88,8 +88,8 @@ type Server struct {
 //
 // No authentication handler is registered, so gliderlabs accepts every client.
 // That is deliberate: the ingress validates a short-lived token before any byte
-// reaches the proxy, and the loopback bind that Config.validate enforces is what
-// keeps the socket unreachable from outside the pod.
+// reaches the proxy, and the loopback bind that Config.validate and Serve enforce
+// is what keeps the socket unreachable from outside the pod.
 func New(config *Config, logger logr.Logger) (*Server, error) {
 	if err := config.validate(); err != nil {
 		return nil, err
