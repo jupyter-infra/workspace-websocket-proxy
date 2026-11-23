@@ -7,6 +7,7 @@ package sshserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -58,6 +59,62 @@ func TestNewAllowsNonLoopbackBindWithOverride(t *testing.T) {
 	if _, err := New(config, testLogger()); err != nil {
 		t.Fatalf("expected New to accept an explicit override, got %v", err)
 	}
+}
+
+// Serve is handed a listener the configuration never saw, so the loopback rule
+// has to hold on the listener itself.
+func TestServeRefusesANonLoopbackListener(t *testing.T) {
+	listener := listenOn(t, bindAnyIPv4+":0")
+
+	server, err := New(testConfig(t), testLogger())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	served := make(chan error, 1)
+	go func() { served <- server.Serve(listener) }()
+	t.Cleanup(func() { _ = server.ssh.Close() })
+
+	select {
+	case err := <-served:
+		if err == nil || !strings.Contains(err.Error(), listener.Addr().String()) {
+			t.Fatalf("expected Serve to refuse the listener on %s, got %v", listener.Addr(), err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("Serve kept serving on %s", listener.Addr())
+	}
+	if err := listener.Close(); !errors.Is(err, net.ErrClosed) {
+		t.Errorf("expected Serve to close the listener it refused, Close returned %v", err)
+	}
+}
+
+func TestServeAcceptsANonLoopbackListenerWithOverride(t *testing.T) {
+	listener := listenOn(t, bindAnyIPv4+":0")
+
+	config := testConfig(t)
+	config.AllowNonLoopback = true
+	server, err := New(config, testLogger())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(func() { _ = server.ssh.Close() })
+
+	_, port, _ := net.SplitHostPort(listener.Addr().String())
+	client := dialTestClient(t, net.JoinHostPort(loopbackIPv4, port))
+	_ = client.Close()
+}
+
+func listenOn(t *testing.T, addr string) net.Listener {
+	t.Helper()
+
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		t.Fatalf("failed to listen on %s: %v", addr, err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	return listener
 }
 
 func TestNewRegistersReversePortForwardingCallback(t *testing.T) {

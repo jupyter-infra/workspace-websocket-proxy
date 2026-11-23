@@ -147,9 +147,15 @@ func (s *Server) ListenAndServe() error {
 	return s.Serve(listener)
 }
 
-// Serve accepts SSH connections on listener, which must be bound to the loopback
-// address the configuration was validated for.
+// Serve accepts SSH connections on listener and owns it from here, closing it
+// when it returns. A listener off loopback is refused unless AllowNonLoopback is
+// set, the same rule validate applies to ListenAddr.
 func (s *Server) Serve(listener net.Listener) error {
+	if !s.config.AllowNonLoopback && !isLoopbackAddr(listener.Addr()) {
+		_ = listener.Close()
+		return nonLoopbackError(listener.Addr().String())
+	}
+
 	s.logger.Info("Starting SSH server",
 		"addr", listener.Addr().String(),
 		"maxSessions", s.config.MaxSessions,
