@@ -60,6 +60,8 @@ func (f *fakeMiddleware) handler() http.Handler {
 			http.Error(w, "Token path mismatch", http.StatusForbidden)
 		case "no-content":
 			w.WriteHeader(http.StatusNoContent)
+		case "silent-refusal":
+			w.WriteHeader(http.StatusUnauthorized)
 		case "review-down":
 			http.Error(w, "Token verification failed", http.StatusInternalServerError)
 		default:
@@ -154,6 +156,11 @@ func TestTokenCheckRefusesBeforeTheUpgrade(t *testing.T) {
 		{
 			name: "another workspace's token", header: http.Header{"Authorization": {"Bearer other-workspace"}}, path: "/",
 			wantStatus: http.StatusForbidden, wantBody: "Token path mismatch", wantCalls: 1, wantReason: "unauthorized",
+		},
+		{
+			name: "refusal without a body", header: http.Header{"Authorization": {"Bearer silent-refusal"}}, path: "/",
+			wantStatus: http.StatusUnauthorized, wantBody: http.StatusText(http.StatusUnauthorized), wantCalls: 1,
+			wantReason: "unauthorized",
 		},
 		{
 			name: "no token", path: "/",
