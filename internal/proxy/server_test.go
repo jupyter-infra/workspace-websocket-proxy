@@ -380,8 +380,16 @@ func TestListenAndServeReportsAnOccupiedAddress(t *testing.T) {
 	config := testConfig()
 	config.ListenAddr = occupant.Addr().String()
 
-	if err := NewServer(config, testLogger()).ListenAndServe(); !errors.Is(err, syscall.EADDRINUSE) {
+	server := NewServer(config, testLogger())
+	if err := server.ListenAndServe(); !errors.Is(err, syscall.EADDRINUSE) {
 		t.Fatalf("expected the bind failure on %s, got %v", config.ListenAddr, err)
+	}
+
+	// The bind comes before the prober starts, so a failed bind leaves no goroutine behind.
+	server.proberMu.Lock()
+	defer server.proberMu.Unlock()
+	if server.proberDone != nil {
+		t.Error("expected no prober after a failed bind")
 	}
 }
 
