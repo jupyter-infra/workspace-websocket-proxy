@@ -62,7 +62,8 @@ Easy to break, and all four have cost a bug already:
 
 - **Loopback only, no SSH authentication.** The ingress is the gate; the loopback
   bind is the only transport-level protection. `Config.validate` refuses a
-  non-loopback bind unless `SSH_ALLOW_NON_LOOPBACK=true`.
+  non-loopback bind unless `SSH_ALLOW_NON_LOOPBACK=true`, and `Serve` applies the
+  same rule to a listener it is handed.
 - **Faithful exit statuses**, including `128+signal`. IDEs bootstrap their server
   component through exec commands and branch on the exit code.
 - **A disconnected client's processes must die.** The output copy blocks reading
@@ -159,6 +160,7 @@ regression.
 | `internal/sshserver/forward.go` | Reverse port forwarding, loopback-pinned |
 | `internal/sshserver/shell.go` | Shell selection, command assembly, environment merging |
 | `internal/sshserver/hostkey.go` | Host key load, generate and persist atomically |
+| `internal/testutil/` | Starts the real proxy and SSH server in process for tests, on listeners they own |
 | `Dockerfile` | The sidecar image |
 | `images/remote-access-server/Dockerfile` | The binary-carrier image |
 | `test/carrier/Dockerfile` | Consumer that proves the `COPY --from` contract |
@@ -190,6 +192,10 @@ use-after-close in the PTY resize path, and plain `go test` passes without it.
 proxy over a WebSocket, in process, with no cluster and no `ssh` or `websocat`
 binaries. It adapts the WebSocket to a `net.Conn` and hands it to an SSH client, the
 same way a `ProxyCommand` does.
+
+The two servers come from `internal/testutil`, which binds each listener itself and
+hands it to `Serve`, so the port is never free for another process between being
+chosen and being served on.
 
 ### End-to-End Testing
 
