@@ -20,6 +20,18 @@ type Metrics struct {
 	Registry           *prometheus.Registry
 }
 
+// Reasons on the connection error metric.
+const (
+	reasonUnauthorized     = "unauthorized"
+	reasonAuthUnavailable  = "auth_unavailable"
+	reasonChecksAtCap      = "auth_checks_at_cap"
+	reasonCapacityExceeded = "capacity_exceeded"
+	reasonUpgradeFailed    = "upgrade_failed"
+	reasonTCPDialFailed    = "tcp_dial_failed"
+	reasonMaxDuration      = "max_duration"
+	reasonPingFailed       = "ping_failed"
+)
+
 // NewMetrics creates and registers all proxy metrics with a dedicated registry.
 func NewMetrics() *Metrics {
 	registry := prometheus.NewRegistry()

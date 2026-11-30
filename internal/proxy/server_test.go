@@ -7,10 +7,8 @@ package proxy
 
 import (
 	"context"
-	"net"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -85,12 +83,7 @@ func TestTargetHealthEndpointUnreachable(t *testing.T) {
 func targetHealthStatus(t *testing.T, addr, bannerPrefix string) (int, string, *Server) {
 	t.Helper()
 
-	_, portStr, _ := net.SplitHostPort(addr)
-	port, _ := strconv.Atoi(portStr)
-
-	config := testConfig()
-	config.TargetHost = "127.0.0.1"
-	config.TargetPort = port
+	config := targetConfig(t, addr)
 	config.TargetHealthBannerPrefix = bannerPrefix
 
 	server := NewServer(config, testLogger())
@@ -212,11 +205,7 @@ func TestTargetProberSetsTheMetricWithoutAnyRequest(t *testing.T) {
 	addr, cleanup := startBannerTCPServer(t, "SSH-2.0-test\r\n")
 	defer cleanup()
 
-	_, portStr, _ := net.SplitHostPort(addr)
-	port, _ := strconv.Atoi(portStr)
-
-	config := testConfig()
-	config.TargetPort = port
+	config := targetConfig(t, addr)
 	config.TargetHealthBannerPrefix = defaultTargetHealthBannerPrefix
 
 	server := NewServer(config, testLogger())
@@ -245,11 +234,7 @@ func TestTargetProberStopsOnShutdown(t *testing.T) {
 	addr, cleanup := startCountingTCPServer(t)
 	defer cleanup()
 
-	_, portStr, _ := net.SplitHostPort(addr)
-	port, _ := strconv.Atoi(portStr)
-
-	config := testConfig()
-	config.TargetPort = port
+	config := targetConfig(t, addr)
 
 	server := NewServer(config, testLogger())
 	server.startTargetProber()
@@ -380,12 +365,7 @@ func TestTargetProberToleratesNonPositiveInterval(t *testing.T) {
 func newServerForTarget(t *testing.T, addr, bannerPrefix string) *Server {
 	t.Helper()
 
-	_, portStr, _ := net.SplitHostPort(addr)
-	port, _ := strconv.Atoi(portStr)
-
-	config := testConfig()
-	config.TargetHost = "127.0.0.1"
-	config.TargetPort = port
+	config := targetConfig(t, addr)
 	config.TargetHealthBannerPrefix = bannerPrefix
 
 	return NewServer(config, testLogger())
@@ -497,29 +477,18 @@ func TestMaxConnections(t *testing.T) {
 	tcpAddr, cleanupTCP := startEchoTCPServer(t)
 	defer cleanupTCP()
 
-	_, portStr, _ := net.SplitHostPort(tcpAddr)
-	port, _ := strconv.Atoi(portStr)
-
-	config := testConfig()
-	config.TargetHost = "127.0.0.1"
-	config.TargetPort = port
+	config := targetConfig(t, tcpAddr)
 	config.MaxConnections = 1
 
 	server := NewServer(config, testLogger())
 	ts := httptest.NewServer(server.httpServer.Handler)
 	defer ts.Close()
 
-	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http")
-
-	ws1, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ws1.Close()
+	dialWebSocket(t, ts, "/", nil)
 
 	time.Sleep(50 * time.Millisecond)
 
-	_, resp, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	_, resp, err := websocket.DefaultDialer.Dial(wsURL(ts, "/"), nil)
 	if err == nil {
 		t.Fatal("expected second connection to be rejected")
 	}
@@ -537,8 +506,7 @@ func TestTCPDialFailure(t *testing.T) {
 	ts := httptest.NewServer(server.httpServer.Handler)
 	defer ts.Close()
 
-	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http")
-	ws, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	ws, _, err := websocket.DefaultDialer.Dial(wsURL(ts, "/"), nil)
 	if err != nil {
 		return
 	}

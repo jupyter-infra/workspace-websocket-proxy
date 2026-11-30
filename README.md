@@ -11,7 +11,8 @@ workspace pod through the cluster's existing HTTPS ingress.
 - **No new ingress** — one WebSocket over the port the cluster already exposes, so
   there is nothing extra to open or route.
 - **Authenticated at the edge** — the ingress validates a short-lived JWT during the
-  WebSocket handshake, before any byte reaches the tunnel.
+  WebSocket handshake, before any byte reaches the tunnel, and the sidecar asks the
+  same auth middleware again before relaying when `AUTH_URL` is set.
 - **Vendor neutral** — no cloud-specific dependencies and no dependency on the
   operator.
 - **IDE agnostic** — any client that can run a `ProxyCommand` works.
@@ -96,6 +97,26 @@ The binary is statically linked, so it runs on any Linux base image.
 | `READ_LIMIT` | `65536` | Maximum inbound message size |
 | `TARGET_HEALTH_BANNER_PREFIX` | `SSH-2.0-` | Greeting the target health probe expects. Empty disables the check. |
 | `TARGET_HEALTH_INTERVAL` | `30s` | How often the background prober checks the target |
+| `AUTH_URL` | unset | The auth middleware's `/bearer-auth` address. Set, every connection's token is checked there before any byte is relayed; unset, the ingress is the only check. The token check below has the details. |
+| `AUTH_FORWARDED_HOST` | | The ingress host the token was issued for. Required with `AUTH_URL`. |
+| `WORKSPACE_NAMESPACE` / `WORKSPACE_NAME` | | This workspace, from the pod's downward API (`metadata.namespace` and the `workspace.jupyter.org/workspace-name` label). They form the path the token must match, `/workspaces/<namespace>/<name>/ssh-ws`. |
+| `AUTH_FORWARDED_URI` | derived | That path, for a deployment whose route differs from the aws-oidc chart's |
+| `AUTH_TIMEOUT` | `5s` | Bound on one token check; a value that is not a duration refuses to start |
+| `AUTH_CA_FILE` | | PEM bundle the middleware's certificate must chain to, for a middleware serving TLS from a private CA, as the aws-oidc chart's does by default. Empty trusts the system roots; set, `AUTH_URL` must be `https`. |
+
+The token check, with `AUTH_URL` set: the token comes from the `Authorization: Bearer`
+header or, without an `Authorization` header, from the `token` query parameter; a header
+with another scheme or a token outside the bearer token alphabet is refused without a
+call. A 401 or 403 from the middleware is passed to the client; any other answer, a
+redirect included, refuses with 503. At most `MAX_CONNECTIONS` checks run at once; a
+further attempt gets 429 with a `Retry-After`. The check never goes through a proxy from
+the environment. `AUTH_URL` must name the `/bearer-auth` route, path included: the
+middleware serves `/health` on the same listener and a 200 from any other route would pass
+every connection, so startup refuses a path that does not end in `/bearer-auth`. It needs
+jupyter-k8s v0.3.0 or later: v0.3.0 accepts a token scoped to the `/ssh-ws` sub-path
+(jupyter-infra/jupyter-k8s#460), which is what the check sends; the `Authorization` header
+has been read since v0.2.1. With `AUTH_URL` unset, any other `AUTH_*` variable refuses to
+start, so a misnamed `AUTH_URL` cannot leave the check off unnoticed.
 
 `remote-access-server`, from the environment, with `--port`, `--host-key` and
 `--login-shell` overriding:
@@ -129,6 +150,7 @@ Notes that matter when deploying:
 |------|---------|
 | `/health` | The proxy process only. Safe for a pod readiness probe. |
 | `/health/target` | Target reachability, for alerting rather than readiness, because pod readiness gates every port on the pod. |
+| `/activity` | `{"lastActiveTimestamp": <RFC 3339>}`: now while a session is open, otherwise when the last one closed, the proxy's start time before any. For the operator's idle probe: a WorkspaceTemplate points the probe at it, and the field name and format are the probe's defaults (`responseBodyPath` `lastActiveTimestamp`, `format` `RFC3339`). The endpoint also answers under any path prefix, because the operator prefixes the workspace's application base path to the probe path. |
 | `/metrics` | Prometheus metrics, including `ws_proxy_target_reachable`. |
 
 A background prober checks the target every `TARGET_HEALTH_INTERVAL` and publishes

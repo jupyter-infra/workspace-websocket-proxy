@@ -61,6 +61,7 @@ type Session struct {
 	metrics     *Metrics
 	logger      logr.Logger
 	revalidator Revalidator
+	activity    *activityTracker
 	cancel      context.CancelFunc
 }
 
@@ -71,6 +72,7 @@ func NewSession(
 	metrics *Metrics,
 	logger logr.Logger,
 	revalidator Revalidator,
+	activity *activityTracker,
 ) *Session {
 	return &Session{
 		ws:          ws,
@@ -78,6 +80,7 @@ func NewSession(
 		metrics:     metrics,
 		logger:      logger,
 		revalidator: revalidator,
+		activity:    activity,
 	}
 }
 
@@ -104,10 +107,15 @@ func (s *Session) Run(ctx context.Context) error {
 	tcp, err := dialTCP(ctx, s.config.TargetAddr())
 	if err != nil {
 		s.logger.Error(err, "Failed to dial TCP target", "addr", s.config.TargetAddr())
-		s.metrics.ConnectionErrors.WithLabelValues("tcp_dial_failed").Inc()
+		s.metrics.ConnectionErrors.WithLabelValues(reasonTCPDialFailed).Inc()
 		return err
 	}
 	defer tcp.Close()
+
+	// Activity starts once the tunnel to the target is open; a failed dial is not
+	// a client at work.
+	s.activity.begin()
+	defer s.activity.end()
 
 	s.logger.Info("Session established", "target", s.config.TargetAddr())
 	bridge := NewBridge(s.ws, tcp, s.metrics, s.logger)
@@ -129,7 +137,7 @@ func (s *Session) Run(ctx context.Context) error {
 	maxDurationTimer := time.AfterFunc(s.config.MaxSessionDuration, func() {
 		s.logger.Info("Max session duration reached, closing connection",
 			"duration", s.config.MaxSessionDuration)
-		s.metrics.ConnectionErrors.WithLabelValues("max_duration").Inc()
+		s.metrics.ConnectionErrors.WithLabelValues(reasonMaxDuration).Inc()
 		_ = bridge.WriteControl(
 			websocket.CloseMessage,
 			websocket.FormatCloseMessage(websocket.CloseNormalClosure, "session duration limit reached"),
@@ -171,7 +179,7 @@ func (s *Session) pingLoop(ctx context.Context, bridge *Bridge, done chan struct
 		case <-ticker.C:
 			if err := bridge.WriteControl(websocket.PingMessage, nil, time.Now().Add(writeWait)); err != nil {
 				s.logger.Error(err, "Ping failed, closing connection")
-				s.metrics.ConnectionErrors.WithLabelValues("ping_failed").Inc()
+				s.metrics.ConnectionErrors.WithLabelValues(reasonPingFailed).Inc()
 				s.cancel()
 				return
 			}
