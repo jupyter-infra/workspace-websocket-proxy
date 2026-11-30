@@ -193,6 +193,20 @@ func TestConfigRejectsAnIncompleteTokenCheck(t *testing.T) {
 			wantErr: "AUTH_CA_FILE",
 		},
 		{
+			name: "host with a trailing newline",
+			env: map[string]string{
+				"AUTH_FORWARDED_HOST": "hub.example.test\n", "AUTH_FORWARDED_URI": "/workspaces/a/b/ssh-ws",
+			},
+			wantErr: "AUTH_FORWARDED_HOST",
+		},
+		{
+			name: "path with a trailing newline",
+			env: map[string]string{
+				"AUTH_FORWARDED_HOST": "hub.example.test", "AUTH_FORWARDED_URI": "/workspaces/a/b/ssh-ws\n",
+			},
+			wantErr: "AUTH_FORWARDED_URI",
+		},
+		{
 			name: "unparseable timeout",
 			env: map[string]string{
 				"AUTH_FORWARDED_HOST": "hub.example.test", "AUTH_FORWARDED_URI": "/workspaces/a/b/ssh-ws", "AUTH_TIMEOUT": "five",

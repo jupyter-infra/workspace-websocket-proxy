@@ -218,7 +218,26 @@ func (c *Config) validateAuth() error {
 	if c.AuthTimeout <= 0 {
 		return fmt.Errorf("AUTH_TIMEOUT must be positive, got: %s", c.AuthTimeout)
 	}
+	// net/http refuses a header value holding a control byte at request time, so a value with a
+	// trailing newline would pass startup and fail every check as a middleware outage.
+	for _, v := range []struct{ key, value string }{
+		{envAuthForwardedHost, c.AuthForwardedHost}, {envAuthForwardedURI, c.AuthForwardedURI},
+	} {
+		if hasControlByte(v.value) {
+			return fmt.Errorf("%s holds a control character, got: %q", v.key, v.value)
+		}
+	}
 	return nil
+}
+
+// hasControlByte reports whether s holds a byte net/http refuses in a header value.
+func hasControlByte(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return true
+		}
+	}
+	return false
 }
 
 // parseDurationEnv reads a duration variable and returns the parse error rather
