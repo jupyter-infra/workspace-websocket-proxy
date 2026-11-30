@@ -97,12 +97,26 @@ The binary is statically linked, so it runs on any Linux base image.
 | `READ_LIMIT` | `65536` | Maximum inbound message size |
 | `TARGET_HEALTH_BANNER_PREFIX` | `SSH-2.0-` | Greeting the target health probe expects. Empty disables the check. |
 | `TARGET_HEALTH_INTERVAL` | `30s` | How often the background prober checks the target |
-| `AUTH_URL` | unset | The auth middleware's `/bearer-auth` address, path included: the middleware serves `/health` on the same listener and a 200 from any other route would pass every connection, so startup refuses a path that does not end in `/bearer-auth`. Needs jupyter-k8s v0.3.0 or later: v0.3.0 accepts a token scoped to the `/ssh-ws` sub-path (jupyter-infra/jupyter-k8s#460), which is what the check sends; the `Authorization` header has been read since v0.2.1. Set, every connection's token is checked there before any byte is relayed. The token comes from the `Authorization: Bearer` header or, without an `Authorization` header, from the `token` query parameter; a header with another scheme or a token outside the bearer token alphabet is refused without a call. A 401 or 403 from the middleware is passed to the client, any other answer, a redirect included, refuses with 503. At most `MAX_CONNECTIONS` checks run at once; a further attempt gets 429 with a `Retry-After`. Unset, the ingress is the only check, and any other `AUTH_*` variable refuses to start, so a misnamed `AUTH_URL` cannot leave the check off unnoticed. |
+| `AUTH_URL` | unset | The auth middleware's `/bearer-auth` address. Set, every connection's token is checked there before any byte is relayed; unset, the ingress is the only check. The token check below has the details. |
 | `AUTH_FORWARDED_HOST` | | The ingress host the token was issued for. Required with `AUTH_URL`. |
 | `WORKSPACE_NAMESPACE` / `WORKSPACE_NAME` | | This workspace, from the pod's downward API (`metadata.namespace` and the `workspace.jupyter.org/workspace-name` label). They form the path the token must match, `/workspaces/<namespace>/<name>/ssh-ws`. |
 | `AUTH_FORWARDED_URI` | derived | That path, for a deployment whose route differs from the aws-oidc chart's |
 | `AUTH_TIMEOUT` | `5s` | Bound on one token check; a value that is not a duration refuses to start |
-| `AUTH_CA_FILE` | | PEM bundle the middleware's certificate must chain to, for a middleware serving TLS from a private CA, as the aws-oidc chart's does by default. Empty trusts the system roots; set, `AUTH_URL` must be `https`. The check never goes through a proxy from the environment. |
+| `AUTH_CA_FILE` | | PEM bundle the middleware's certificate must chain to, for a middleware serving TLS from a private CA, as the aws-oidc chart's does by default. Empty trusts the system roots; set, `AUTH_URL` must be `https`. |
+
+The token check, with `AUTH_URL` set: the token comes from the `Authorization: Bearer`
+header or, without an `Authorization` header, from the `token` query parameter; a header
+with another scheme or a token outside the bearer token alphabet is refused without a
+call. A 401 or 403 from the middleware is passed to the client; any other answer, a
+redirect included, refuses with 503. At most `MAX_CONNECTIONS` checks run at once; a
+further attempt gets 429 with a `Retry-After`. The check never goes through a proxy from
+the environment. `AUTH_URL` must name the `/bearer-auth` route, path included: the
+middleware serves `/health` on the same listener and a 200 from any other route would pass
+every connection, so startup refuses a path that does not end in `/bearer-auth`. It needs
+jupyter-k8s v0.3.0 or later: v0.3.0 accepts a token scoped to the `/ssh-ws` sub-path
+(jupyter-infra/jupyter-k8s#460), which is what the check sends; the `Authorization` header
+has been read since v0.2.1. With `AUTH_URL` unset, any other `AUTH_*` variable refuses to
+start, so a misnamed `AUTH_URL` cannot leave the check off unnoticed.
 
 `remote-access-server`, from the environment, with `--port`, `--host-key` and
 `--login-shell` overriding:
