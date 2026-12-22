@@ -156,9 +156,11 @@ setup-test-e2e: docker-build ## Create Kind cluster and load proxy image for E2E
 	@kind create cluster --name $(KIND_CLUSTER)
 	@echo "Loading proxy image into Kind..."
 	@$(CONTAINER_TOOL) tag $(IMG) $(E2E_IMAGE)
-	@$(CONTAINER_TOOL) save $(E2E_IMAGE) -o /tmp/ws-proxy-e2e.tar
-	@kind load image-archive /tmp/ws-proxy-e2e.tar --name $(KIND_CLUSTER)
-	@rm -f /tmp/ws-proxy-e2e.tar
+# finch's VM does not mount /tmp, so the archive lives under the repo.
+	@mkdir -p bin
+	@$(CONTAINER_TOOL) save $(E2E_IMAGE) -o bin/ws-proxy-e2e.tar
+	@kind load image-archive bin/ws-proxy-e2e.tar --name $(KIND_CLUSTER)
+	@rm -f bin/ws-proxy-e2e.tar
 	@echo "E2E cluster ready."
 
 .PHONY: test-e2e

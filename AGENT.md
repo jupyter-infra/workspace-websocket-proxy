@@ -36,9 +36,10 @@ this is the single most important thing to understand before changing anything h
 - **`internal/proxy`** — the sidecar. Accepts WebSocket connections on `:8080` and
   copies raw bytes to `127.0.0.1:2222`, enforcing max duration, ping/pong, a
   concurrency cap and a read limit. Protocol-dumb by design: it does not know the
-  stream is SSH and performs no authentication, because the ingress validates the
-  JWT before any byte reaches it. `revalidator.go` is scaffolding for future
-  mid-session re-validation and is currently a no-op.
+  stream is SSH. The ingress validates the JWT before any byte reaches it, and with
+  `AUTH_URL` set the sidecar asks the same auth middleware again before relaying
+  (`auth.go`). `revalidator.go` is scaffolding for future mid-session
+  re-validation and is currently a no-op.
 - **`internal/sshserver`** — a process inside the workspace container. Terminates
   SSH and services each channel by spawning a shell, running an exec command, or
   serving SFTP.
@@ -94,6 +95,28 @@ forwarded connection, which presents as a forward that accepts and instantly res
 `loopbackForwardHandler` keeps the two apart and keys its table on the requested
 address, because that is what a cancel names.
 
+### Token check
+
+The ingress is the first gate, and the sidecar's own port is reachable from any pod
+in the cluster unless a NetworkPolicy selects the pod and the network plugin
+enforces it. With `AUTH_URL` set, `handleWebSocket` sends the auth middleware's
+`/bearer-auth` the request's token, from the `Authorization: Bearer` header or,
+without an `Authorization` header, from the `token` query parameter, with this
+workspace's path as `X-Forwarded-Uri` before the upgrade. A 401 or 403 is passed
+through; any other answer, a redirect or no answer included, is 503; a header with
+another scheme or a token outside the bearer token alphabet is refused without a
+call, and checks in flight are capped at `MAX_CONNECTIONS`, so attempts on the
+sidecar's port cannot fan out to the middleware without bound. The path and host
+come from configuration, never from the request: a token is
+bound to one workspace's path, and a client able to name the path could present a
+token for a workspace of its own. `AUTH_CA_FILE` carries the CA of a middleware
+serving TLS from a private one, which the aws-oidc chart does by default. `AUTH_URL`
+must name the `/bearer-auth` route: the middleware serves `/health` on the same
+listener, and a 200 from it would pass every connection. `fakeMiddleware` in the
+tests mirrors `handleBearerAuth` in jupyter-k8s, so a change there is a change here.
+Without `AUTH_URL` the sidecar relays as before, which is what keeps existing
+deployments unchanged until the chart turns the check on.
+
 ### Health endpoints
 
 `/health` reports on the proxy process alone and never dials the target. Keep it
@@ -114,6 +137,18 @@ completes a TCP handshake from the listen backlog even when the target process i
 wedged. The expected prefix is configuration
 (`TARGET_HEALTH_BANNER_PREFIX`, default `SSH-2.0-`), so this package holds no SSH
 protocol code. The e2e fixture sets it empty because its target is a socat echo.
+
+`/activity` is the idle signal for a workspace that has no Jupyter server to ask:
+now while a session is open, otherwise when the last session closed, and the
+proxy's start time before any session. A zero time there would stop the workspace
+at the next idle check, and reporting now until the first session would keep a
+restarted sidecar's workspace alive for good. A session counts once its tunnel to
+the SSH server is open; a request that fails the WebSocket upgrade or whose dial to
+the target fails is not activity. The signal is connection presence, not bytes: the
+sidecar only sees ciphertext and the editor sends heartbeats while a window is
+open. The endpoint answers at any path ending in `/activity`, because the operator
+prefixes the workspace's application base path to its idle probe path.
+jupyter-infra/jupyter-k8s#509 holds the definition and its known gaps.
 
 ### Artifacts
 
@@ -149,7 +184,9 @@ regression.
 |------------------|---------|
 | `cmd/ws-proxy/` | Sidecar entry point, `--healthcheck` mode, graceful shutdown |
 | `cmd/remote-access-server/` | SSH server entry point, flag overrides |
-| `internal/proxy/server.go` | HTTP server, `/health`, `/health/target`, WebSocket upgrade |
+| `internal/proxy/server.go` | HTTP server, `/health`, `/health/target`, `/activity`, WebSocket upgrade |
+| `internal/proxy/activity.go` | Open-session tracker behind `/activity` |
+| `internal/proxy/auth.go` | Token check against the auth middleware |
 | `internal/proxy/bridge.go` | Bidirectional WebSocket ↔ TCP copy, binary frames only |
 | `internal/proxy/session.go` | Session lifecycle |
 | `internal/proxy/targethealth.go` | Background target prober and its cached result |

@@ -6,9 +6,13 @@ Distributed under the terms of the MIT license
 package proxy
 
 import (
+	"crypto/x509"
+	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -19,6 +23,20 @@ const defaultTargetHealthBannerPrefix = "SSH-2.0-"
 // defaultTargetHealthInterval is frequent enough for alerting to be timely and
 // infrequent enough that the connections are negligible to the target.
 const defaultTargetHealthInterval = 30 * time.Second
+
+// The token check's variables; validateAuth refuses any of the others without the first.
+const (
+	envAuthURL           = "AUTH_URL"
+	envAuthForwardedHost = "AUTH_FORWARDED_HOST"
+	envAuthForwardedURI  = "AUTH_FORWARDED_URI"
+	envAuthTimeout       = "AUTH_TIMEOUT"
+	envAuthCAFile        = "AUTH_CA_FILE"
+)
+
+// defaultAuthTimeout is ample for a request inside the cluster and short enough
+// that a middleware outage fails the connection inside the client's handshake
+// timeout.
+const defaultAuthTimeout = 5 * time.Second
 
 // Config holds all configuration for the WebSocket proxy.
 type Config struct {
@@ -59,11 +77,36 @@ type Config struct {
 
 	// TargetHealthInterval is how often the background prober checks the target.
 	TargetHealthInterval time.Duration
+
+	// AuthURL is the auth middleware's bearer-auth address. Set, every
+	// connection's token is checked there before any byte is relayed; empty
+	// leaves connections unchecked.
+	AuthURL string
+
+	// AuthForwardedHost is the ingress host the token was issued for.
+	AuthForwardedHost string
+
+	// AuthForwardedURI is this workspace's WebSocket path, which the token must match.
+	AuthForwardedURI string
+
+	// AuthTimeout bounds one token check.
+	AuthTimeout time.Duration
+
+	// AuthCAFile is a PEM bundle the middleware's certificate must chain to, for a
+	// middleware serving TLS from a private CA. Empty trusts the system roots.
+	AuthCAFile string
+
+	// AuthRootCAs is the pool loaded from AuthCAFile.
+	AuthRootCAs *x509.CertPool
 }
 
 // LoadConfig reads configuration from environment variables with sensible defaults.
 // Returns an error if any value is invalid.
 func LoadConfig() (*Config, error) {
+	authTimeout, err := parseDurationEnv(envAuthTimeout, defaultAuthTimeout)
+	if err != nil {
+		return nil, err
+	}
 	config := &Config{
 		ListenAddr:           getEnv("LISTEN_ADDR", ":8080"),
 		TargetHost:           getEnv("TARGET_HOST", "127.0.0.1"),
@@ -80,6 +123,12 @@ func LoadConfig() (*Config, error) {
 			"TARGET_HEALTH_BANNER_PREFIX", defaultTargetHealthBannerPrefix),
 		TargetHealthInterval: getDurationEnv(
 			"TARGET_HEALTH_INTERVAL", defaultTargetHealthInterval),
+
+		AuthURL:           getEnv(envAuthURL, ""),
+		AuthForwardedHost: getEnv(envAuthForwardedHost, ""),
+		AuthForwardedURI:  getEnv(envAuthForwardedURI, workspaceWebSocketPath()),
+		AuthTimeout:       authTimeout,
+		AuthCAFile:        getEnv(envAuthCAFile, ""),
 	}
 
 	if config.TargetPort < 1 || config.TargetPort > 65535 {
@@ -93,6 +142,10 @@ func LoadConfig() (*Config, error) {
 		)
 	}
 
+	if config.MaxConnections < 1 {
+		return nil, fmt.Errorf("MAX_CONNECTIONS must be at least 1, got: %d", config.MaxConnections)
+	}
+
 	if config.ReadLimit < 1024 || config.ReadLimit > 10*1024*1024 {
 		return nil, fmt.Errorf("READ_LIMIT must be between 1024 and 10485760, got: %d", config.ReadLimit)
 	}
@@ -104,7 +157,112 @@ func LoadConfig() (*Config, error) {
 		)
 	}
 
+	if err := config.validateAuth(); err != nil {
+		return nil, err
+	}
+	if config.AuthURL != "" && config.AuthCAFile != "" {
+		pool, err := loadCertPool(config.AuthCAFile)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", envAuthCAFile, err)
+		}
+		config.AuthRootCAs = pool
+	}
+
 	return config, nil
+}
+
+// loadCertPool reads a PEM bundle into a pool, refusing a file with no certificate.
+func loadCertPool(path string) (*x509.CertPool, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(data) {
+		return nil, fmt.Errorf("%s holds no PEM certificate", path)
+	}
+	return pool, nil
+}
+
+// validateAuth checks the token check's settings once an address is given, and
+// refuses any of them without the address, so a misnamed AUTH_URL cannot leave the
+// check off unnoticed.
+func (c *Config) validateAuth() error {
+	if c.AuthURL == "" {
+		for _, key := range []string{envAuthForwardedHost, envAuthForwardedURI, envAuthTimeout, envAuthCAFile} {
+			if os.Getenv(key) != "" {
+				return fmt.Errorf("%s is set but %s is not, so the token check would stay off", key, envAuthURL)
+			}
+		}
+		return nil
+	}
+	u, err := url.Parse(c.AuthURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("AUTH_URL must be an http or https URL, got: %q", c.AuthURL)
+	}
+	// The middleware serves /health on the same listener, and a 200 from any other
+	// route would pass every connection.
+	if !strings.HasSuffix(u.Path, "/bearer-auth") {
+		return fmt.Errorf("%s must name the middleware's /bearer-auth route, got path: %q", envAuthURL, u.Path)
+	}
+	if c.AuthCAFile != "" && u.Scheme != "https" {
+		return fmt.Errorf("%s is set but %s is not https, so it would have no effect", envAuthCAFile, envAuthURL)
+	}
+	if c.AuthForwardedHost == "" {
+		return errors.New("AUTH_FORWARDED_HOST is required when AUTH_URL is set")
+	}
+	if !strings.HasPrefix(c.AuthForwardedURI, "/") {
+		return fmt.Errorf("AUTH_FORWARDED_URI, or WORKSPACE_NAMESPACE and WORKSPACE_NAME, must give this "+
+			"workspace's path when AUTH_URL is set, got: %q", c.AuthForwardedURI)
+	}
+	if c.AuthTimeout <= 0 {
+		return fmt.Errorf("AUTH_TIMEOUT must be positive, got: %s", c.AuthTimeout)
+	}
+	// net/http refuses a header value holding a control byte at request time, so a value with a
+	// trailing newline would pass startup and fail every check as a middleware outage.
+	for _, v := range []struct{ key, value string }{
+		{envAuthForwardedHost, c.AuthForwardedHost}, {envAuthForwardedURI, c.AuthForwardedURI},
+	} {
+		if hasControlByte(v.value) {
+			return fmt.Errorf("%s holds a control character, got: %q", v.key, v.value)
+		}
+	}
+	return nil
+}
+
+// hasControlByte reports whether s holds a byte net/http refuses in a header value.
+func hasControlByte(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+// parseDurationEnv reads a duration variable and returns the parse error rather
+// than the default, for a setting that must not degrade silently.
+func parseDurationEnv(key string, defaultValue time.Duration) (time.Duration, error) {
+	value := os.Getenv(key)
+	if value == "" {
+		return defaultValue, nil
+	}
+	d, err := time.ParseDuration(value)
+	if err != nil {
+		return 0, fmt.Errorf("%s must be a duration such as 5s, got: %q", key, value)
+	}
+	return d, nil
+}
+
+// workspaceWebSocketPath is this workspace's route as the aws-oidc chart defines
+// it, from the namespace and workspace name the pod's downward API provides.
+// Empty when either is unset.
+func workspaceWebSocketPath() string {
+	namespace, name := os.Getenv("WORKSPACE_NAMESPACE"), os.Getenv("WORKSPACE_NAME")
+	if namespace == "" || name == "" {
+		return ""
+	}
+	return fmt.Sprintf("/workspaces/%s/%s/ssh-ws", namespace, name)
 }
 
 // TargetAddr returns the full target address in host:port format.
