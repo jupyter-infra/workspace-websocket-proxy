@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"sync"
@@ -87,8 +88,8 @@ type Server struct {
 //
 // No authentication handler is registered, so gliderlabs accepts every client.
 // That is deliberate: the ingress validates a short-lived token before any byte
-// reaches the proxy, and the loopback bind that Config.validate enforces is what
-// keeps the socket unreachable from outside the pod.
+// reaches the proxy, and the loopback bind that Config.validate and Serve enforce
+// is what keeps the socket unreachable from outside the pod.
 func New(config *Config, logger logr.Logger) (*Server, error) {
 	if err := config.validate(); err != nil {
 		return nil, err
@@ -113,7 +114,6 @@ func New(config *Config, logger logr.Logger) (*Server, error) {
 	forwardHandler := newLoopbackForwardHandler(logger)
 
 	s.ssh = &ssh.Server{
-		Addr:                          config.ListenAddr,
 		HostSigners:                   []ssh.Signer{signer},
 		IdleTimeout:                   config.IdleTimeout,
 		Handler:                       s.handleSession,
@@ -139,13 +139,29 @@ func New(config *Config, logger logr.Logger) (*Server, error) {
 // ListenAndServe starts the SSH server and blocks until it stops, returning
 // ssh.ErrServerClosed after a Shutdown.
 func (s *Server) ListenAndServe() error {
+	listener, err := net.Listen("tcp", s.config.ListenAddr)
+	if err != nil {
+		return err
+	}
+	return s.Serve(listener)
+}
+
+// Serve accepts SSH connections on listener and owns it from here, closing it
+// when it returns. A listener off loopback is refused unless AllowNonLoopback is
+// set, the same rule validate applies to ListenAddr.
+func (s *Server) Serve(listener net.Listener) error {
+	if !s.config.AllowNonLoopback && !isLoopbackAddr(listener.Addr()) {
+		_ = listener.Close()
+		return nonLoopbackError(listener.Addr().String())
+	}
+
 	s.logger.Info("Starting SSH server",
-		"addr", s.config.ListenAddr,
+		"addr", listener.Addr().String(),
 		"maxSessions", s.config.MaxSessions,
 		"idleTimeout", s.config.IdleTimeout,
 		"loginShell", s.config.LoginShell,
 		"authentication", "none (loopback only, authenticated at the ingress)")
-	return s.ssh.ListenAndServe()
+	return s.ssh.Serve(listener)
 }
 
 // Shutdown closes the listener and drains active connections until ctx expires,

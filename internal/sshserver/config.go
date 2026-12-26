@@ -152,14 +152,18 @@ func (c *Config) validate() error {
 	}
 
 	if !c.AllowNonLoopback && !isLoopback(host) {
-		return fmt.Errorf(
-			"refusing to listen on %q: this server performs no SSH authentication and "+
-				"must stay on loopback behind the authenticating ingress; set "+
-				"SSH_ALLOW_NON_LOOPBACK=true only if an equivalent authentication layer "+
-				"is provably in front of it", c.ListenAddr)
+		return nonLoopbackError(c.ListenAddr)
 	}
 
 	return nil
+}
+
+func nonLoopbackError(addr string) error {
+	return fmt.Errorf(
+		"refusing to listen on %q: this server performs no SSH authentication and "+
+			"must stay on loopback behind the authenticating ingress; set "+
+			"SSH_ALLOW_NON_LOOPBACK=true only if an equivalent authentication layer "+
+			"is provably in front of it", addr)
 }
 
 // hasEphemeralHostKeyPath reports whether the host key lives somewhere a restart
@@ -235,6 +239,13 @@ func isLoopback(host string) bool {
 		return false
 	}
 	return ip.IsLoopback()
+}
+
+// isLoopbackAddr reports whether a bound address is on loopback. An address that
+// is not host:port, a unix socket's path for one, is not.
+func isLoopbackAddr(addr net.Addr) bool {
+	host, _, err := net.SplitHostPort(addr.String())
+	return err == nil && isLoopback(host)
 }
 
 // The getEnv helpers below all fall back to the default when the variable is

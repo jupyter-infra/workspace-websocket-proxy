@@ -7,11 +7,13 @@ package proxy
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -365,6 +367,29 @@ func TestShutdownBeforeListenAndServeStillStopsTheProber(t *testing.T) {
 	defer server.proberMu.Unlock()
 	if server.proberDone != nil {
 		t.Error("expected starting after shutdown to be a no-op")
+	}
+}
+
+func TestListenAndServeReportsAnOccupiedAddress(t *testing.T) {
+	occupant, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = occupant.Close() }()
+
+	config := testConfig()
+	config.ListenAddr = occupant.Addr().String()
+
+	server := NewServer(config, testLogger())
+	if err := server.ListenAndServe(); !errors.Is(err, syscall.EADDRINUSE) {
+		t.Fatalf("expected the bind failure on %s, got %v", config.ListenAddr, err)
+	}
+
+	// The bind comes before the prober starts, so a failed bind leaves no goroutine behind.
+	server.proberMu.Lock()
+	defer server.proberMu.Unlock()
+	if server.proberDone != nil {
+		t.Error("expected no prober after a failed bind")
 	}
 }
 

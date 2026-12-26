@@ -67,18 +67,25 @@ func NewServer(config *Config, logger logr.Logger) *Server {
 	mux.Handle(metricsPath, promhttp.HandlerFor(s.metrics.Registry, promhttp.HandlerOpts{}))
 	mux.HandleFunc("/", s.handleWebSocket)
 
-	s.httpServer = &http.Server{
-		Addr:    config.ListenAddr,
-		Handler: mux,
-	}
+	s.httpServer = &http.Server{Handler: mux}
 
 	return s
 }
 
-// ListenAndServe starts the target prober and the HTTP server.
+// ListenAndServe binds the configured address and serves on it.
 func (s *Server) ListenAndServe() error {
+	listener, err := net.Listen("tcp", s.config.ListenAddr)
+	if err != nil {
+		return err
+	}
+	return s.Serve(listener)
+}
+
+// Serve starts the target prober and serves HTTP on listener, which it owns from
+// here and closes when it returns.
+func (s *Server) Serve(listener net.Listener) error {
 	s.logger.Info("Starting WebSocket proxy",
-		"addr", s.config.ListenAddr,
+		"addr", listener.Addr().String(),
 		"target", s.config.TargetAddr(),
 		"maxConnections", s.config.MaxConnections,
 		"maxSessionDuration", s.config.MaxSessionDuration,
@@ -88,7 +95,7 @@ func (s *Server) ListenAndServe() error {
 	)
 
 	s.startTargetProber()
-	return s.httpServer.ListenAndServe()
+	return s.httpServer.Serve(listener)
 }
 
 // Shutdown gracefully stops the server and the target prober.

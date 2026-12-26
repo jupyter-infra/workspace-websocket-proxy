@@ -6,6 +6,7 @@ Distributed under the terms of the MIT license
 package sshserver
 
 import (
+	"net"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -330,5 +331,30 @@ func TestIsOnRootDevice(t *testing.T) {
 	}
 	if !isOnRootDevice("/definitely/not/present") {
 		t.Error("expected a missing path to resolve through its ancestors to the root device")
+	}
+}
+
+// An address that is not host:port, a unix socket's for one, never passes as
+// loopback.
+func TestIsLoopbackAddr(t *testing.T) {
+	tests := []struct {
+		name string
+		addr net.Addr
+		want bool
+	}{
+		{"ipv4 loopback", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 1}, true},
+		{"ipv6 loopback", &net.TCPAddr{IP: net.IPv6loopback, Port: 1}, true},
+		{"ipv4 wildcard", &net.TCPAddr{IP: net.IPv4zero, Port: 1}, false},
+		{"ipv6 wildcard", &net.TCPAddr{IP: net.IPv6unspecified, Port: 1}, false},
+		{"routable", &net.TCPAddr{IP: net.IPv4(10, 0, 0, 5), Port: 1}, false},
+		{"unix socket", &net.UnixAddr{Name: "/tmp/x.sock", Net: "unix"}, false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isLoopbackAddr(tc.addr); got != tc.want {
+				t.Errorf("isLoopbackAddr(%s) = %v, want %v", tc.addr, got, tc.want)
+			}
+		})
 	}
 }
